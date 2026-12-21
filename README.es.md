@@ -134,5 +134,5 @@ Mod nativo de Linux para **PengVIn** (`libfpvi_camera.so`), plugins ASI para **V
 
 <img align="left" src="docs/brand/logo.svg" width="54" alt="Emblema de FPVI">
 
-**Proyecto comunitario independiente de vodka &amp; pengVIn** · [Licencia](LICENSE) · [Avisos de terceros](NOTICE.md)<br>
+**Proyecto independiente de la comunidad** · [Licencia](LICENSE) · [Avisos de terceros](NOTICE.md)<br>
 No incluye archivos del juego. Este proyecto no está afiliado al desarrollador ni al editor del juego.

@@ -1,6 +1,6 @@
 # Third-Party Notices & Credits
 
-**FPVI — First Person VI** is developed by **vodka & pengVIn**.
+**FPVI — First Person VI** is an independent community project built **for** the **PengVIn**, **Vodka**, and **larp** runtimes on Linux and Windows.
 
 All core FPVI components are clean-room implementations authored from first principles:
 
@@ -11,12 +11,12 @@ All core FPVI components are clean-room implementations authored from first prin
 - **MAX7456-Compatible Bitmap OSD Glyphs** — clean-room HD/PAL/NTSC glyph atlas rendered via single-call GPU mesh (`draw_mesh`) and Vulkan overlay layer (`VK_LAYER_FPVI_osd`).
 - **Hangar Studio, Radio Wizard & RC Pilot** — browser configurator, 3D quad preview, 5-model rate curves, EdgeTX/OpenTX & HID calibration, and cross-platform pilot (`fpvi_pilot.py`).
 
-## Third-Party Interfaces & Tools
+## Target Runtimes, Third-Party Interfaces & Tools
 
 | Component | Usage in FPVI | License |
 | :--- | :--- | :--- |
-| **PengVIn** (`pengvin_mod.h`, mod ABI 1.4) | Native Linux story-mode camera, input lock, and GPU `draw_mesh` interface. | Interface header only (not bundled) |
-| **VISE** (`vise.h`, plugin ABI 1.8) | Optional Windows/Wine ASI plugin interface used by `fpvi_vodka.asi` and `fpvi_host.asi`. | Interface header only (not bundled) |
+| **PengVIn** (`pengvin_mod.h`, mod ABI 1.4) | Target native Linux runtime; story-mode camera, input lock, and GPU `draw_mesh` interface. | Interface header only (not bundled) |
+| **Vodka & larp** (`vise.h`, VISE plugin ABI 1.8, build `1.0.2.1`) | Target Windows and Wine/Proton runtimes supported by `fpvi_vodka.asi` and `fpvi_host.asi`. | Interface header only (not bundled) |
 | **[d1ll3x3/larp-coop](https://github.com/d1ll3x3/larp-coop)** | Script-thread host technique adapted solely in the standalone optional `fpvi_host.asi` loader (`third_party/fpvi_host/fpvi_host.cpp`). | `GPL-3.0-or-later` |
 | **Community Native Hash Catalog** | Reference native command identifiers used for camera, focus, entity, and shapetest integration. | `CC BY 4.0` |
 
