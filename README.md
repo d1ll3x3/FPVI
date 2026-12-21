@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
+  <a href="https://youtu.be/H74Q8VbQqcU"><img alt="Watch Trailer on YouTube" src="https://img.shields.io/badge/%E2%96%B6%20trailer-YouTube-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
   <img alt="Physics 400 Hz 6-DOF" src="https://img.shields.io/badge/physics-400%20Hz%206--DOF-32E5FF?style=flat-square&amp;labelColor=0B0B14">
   <img alt="Game build 1.0.2.1" src="https://img.shields.io/badge/build-1.0.2.1-32E5FF?style=flat-square&amp;labelColor=0B0B14">
   <img alt="Radio EdgeTX / USB HID" src="https://img.shields.io/badge/radio-EdgeTX%20%2F%20USB%20HID-9955FF?style=flat-square&amp;labelColor=0B0B14">
@@ -17,10 +18,19 @@
 
 <p align="center">
   <a href="README.es.md"><strong>Español</strong></a> ·
+  <a href="#official-trailer"><strong>▶ Trailer</strong></a> ·
   <a href="#first-flight">First flight</a> ·
   <a href="#hangar-studio">Hangar Studio</a> ·
   <a href="https://github.com/d1ll3x3/FPVI/releases">Releases</a> ·
   <a href="https://github.com/d1ll3x3/FPVI/issues/new/choose">Report a bug</a>
+</p>
+
+<p id="official-trailer" align="center">
+  <a href="https://youtu.be/H74Q8VbQqcU">
+    <img src="docs/screenshots/trailer.png" width="88%" alt="Watch the official FPVI gameplay trailer on YouTube">
+  </a>
+  <br>
+  <sub><a href="https://youtu.be/H74Q8VbQqcU"><strong>▶ Watch the official FPVI gameplay trailer on YouTube</strong></a></sub>
 </p>
 
 ## Fly v1.0.0
