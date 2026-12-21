@@ -1,0 +1,19 @@
+# Runtime & generated local config
+build/
+launcher-profile.json
+launcher-active.json
+launcher-paths.json
+launcher-builds-cache.json
+modelos-local.json
+*.pose
+*.contacts
+*.shm
+
+# Logs, temp & caches
+*.log
+*.csv
+*.tmp
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

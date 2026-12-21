@@ -1,0 +1,224 @@
+/* Dashboard Quick-Start Guide & Interactive Mini-Tour (ui/dashboard.js) */
+.dashWrap{display:grid;gap:16px}
+
+.dashHeader{
+  display:grid;
+  grid-template-columns:1fr auto;
+  gap:14px 20px;
+  align-items:center;
+  padding:18px 20px;
+  border:1px solid var(--edge);
+  border-radius:16px;
+  background:radial-gradient(ellipse at 0 0,#341c3c,#111322 65%),linear-gradient(120deg,#121426,#0e1120);
+}
+.dashHeaderLeft{display:grid;gap:8px;min-width:0}
+.dashTitleRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dashTitleRow h3{margin:0;font-size:20px;letter-spacing:-.4px}
+.dashReadyScore{
+  padding:4px 10px;
+  border-radius:999px;
+  font:700 11.5px/1.2 monospace;
+  border:1px solid #353858;
+  background:#15172a;
+  color:#d9dbf2;
+  font-variant-numeric:tabular-nums;
+}
+.dashReadyScore.complete{border-color:#2b756f;background:#102b2d;color:var(--aqua)}
+.dashProgressBar{height:6px;border-radius:999px;background:#0a0b15;overflow:hidden;border:1px solid #262942;max-width:460px}
+.dashProgressFill{height:100%;width:0%;background:linear-gradient(90deg,var(--rose),var(--aqua));transition:width .25s ease}
+.dashReadyPills{display:flex;flex-wrap:wrap;gap:6px}
+.dashPill{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:4px 10px;border-radius:999px;
+  border:1px solid #2b2e47;background:#0e101d;
+  font:700 10.5px/1.2 monospace;color:var(--dim);
+  white-space:nowrap;
+}
+.dashPill.ok{border-color:#265b59;background:#102528;color:var(--aqua)}
+.dashCompatStrip{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.dashCompatBadge{
+  padding:3px 8px;border-radius:6px;
+  background:#181b2e;border:1px solid #2c304c;
+  font:700 10px/1.2 monospace;letter-spacing:.7px;color:#b8bce0;
+}
+.dashHeaderRight{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.dashTourBtn{
+  background:linear-gradient(115deg,#33204a,#19353c);
+  border:1px solid #596589;
+  color:#fff;
+  padding:9px 15px;
+  font-size:13px;
+  white-space:nowrap;
+}
+.dashTourBtn:hover{border-color:var(--aqua);background:linear-gradient(115deg,#432860,#1d454c)}
+
+/* Non-blocking Guided Mini-Tour bar */
+.dashTourBanner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  flex-wrap:wrap;
+  padding:13px 18px;
+  border-radius:14px;
+  border:1px solid var(--aqua);
+  background:linear-gradient(100deg,#112d31,#1c1830);
+  box-shadow:0 0 24px #5ff4de1f;
+}
+.dashTourInfo{display:grid;gap:3px;min-width:220px;flex:1}
+.dashTourInfo strong{font-size:14px;letter-spacing:0;text-shadow:none;color:var(--aqua)}
+.dashTourInfo p{margin:0;font-size:13px;color:#e6e8f8;line-height:1.45}
+.dashTourActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dashTourActions button{padding:7px 12px;font-size:12.5px}
+
+/* 2x2 Quick-Start Cards */
+.dashGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
+.dashCard{
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  padding:18px;
+  border:1px solid var(--edge);
+  border-radius:16px;
+  background:linear-gradient(145deg,#131526,#0d0f1b);
+  transition:border-color .2s,box-shadow .2s,opacity .2s;
+  min-width:0;
+}
+.dashCard.dimmed{opacity:.58}
+.dashCard.dashStepHighlight{
+  opacity:1;
+  border-color:var(--aqua);
+  box-shadow:0 0 0 1px var(--aqua),0 12px 34px #5ff4de1c;
+}
+.dashCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dashStepTitle{display:flex;align-items:center;gap:10px;min-width:0}
+.dashNum{
+  width:28px;height:28px;border-radius:9px;
+  display:grid;place-items:center;flex-shrink:0;
+  font:800 13px/1 monospace;
+  color:#190c1f;
+  background:linear-gradient(135deg,#ffa47f,#ff6595);
+}
+.dashCardHead h4{margin:0;font-size:15.5px;letter-spacing:-.25px}
+.dashState{
+  padding:4px 9px;border-radius:999px;
+  font:700 10.5px/1.2 monospace;letter-spacing:.4px;
+  border:1px solid #30334f;background:#161829;color:var(--dim);
+  white-space:nowrap;
+}
+.dashState.ok{border-color:#265b59;background:#102528;color:var(--aqua)}
+.dashState.warn{border-color:#7d6033;background:#271e12;color:var(--amber)}
+
+/* Card 1: Mini-stick monitor */
+.dashPadRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dashPadRow select{flex:1;min-width:170px;padding:7px 10px;font-size:12.5px}
+.dashMiniSticks{display:flex;justify-content:center;gap:28px;padding:6px 0 2px}
+.dashMiniStickWrap{text-align:center;font:600 11px/1.3 monospace;color:var(--dim)}
+.dashMiniStick{
+  position:relative;width:82px;height:82px;margin:0 auto 5px;
+  border:1px solid #594f72;border-radius:16px;
+  background:
+    linear-gradient(transparent 49%,#3f3a52 50%,transparent 51%),
+    linear-gradient(90deg,transparent 49%,#3f3a52 50%,transparent 51%),
+    radial-gradient(#23253a,#0e101c);
+}
+.dashMiniStick i{
+  display:block;width:12px;height:12px;border-radius:50%;
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  background:var(--aqua);box-shadow:0 0 10px #5ff4de99;
+}
+.dashMiniStick.right i{background:var(--rose);box-shadow:0 0 10px #ff659599}
+.dashQuickLinks{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.dashQuickLinks button{padding:7px 11px;font-size:12px;flex:1 1 auto}
+
+/* Card 2: Drone & Mode */
+.dashSpecRow{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.dashSpecBadge{
+  padding:5px 10px;border-radius:9px;
+  background:#191c30;border:1px solid #2e324d;
+  font:700 12px/1.2 monospace;color:#eef0ff;
+}
+.dashRateBadge{
+  padding:5px 10px;border-radius:9px;
+  background:#17242c;border:1px solid #2d555e;
+  font:700 11.5px/1.2 monospace;color:var(--aqua);
+}
+.dashTelemetryGrid{
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:6px;
+}
+.dashTelemetryGrid div{
+  padding:7px 6px;border-radius:9px;
+  background:#0a0c16;border:1px solid #242840;
+  text-align:center;min-width:0;
+}
+.dashTelemetryGrid span{display:block;font:700 9.5px/1.2 monospace;letter-spacing:.4px;color:var(--dim);text-transform:uppercase}
+.dashTelemetryGrid b{display:block;margin-top:2px;font:700 11.5px/1.25 monospace;color:#eef0ff;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dashModePills{display:flex;gap:6px;flex-wrap:wrap}
+.dashModePills button{flex:1;padding:8px 10px;font-size:12.5px}
+.dashModePills button[aria-pressed=true]{
+  color:#1f0b23;border-color:transparent;
+  background:linear-gradient(112deg,#ffa47f,#ff6595);
+}
+
+/* Card 3: Platform & Builds + Custom Folders */
+.dashBuildControls{display:grid;gap:9px}
+.dashBuildRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dashBuildRow select{flex:1;min-width:170px;padding:7px 10px;font-size:12.5px}
+.dashBuildRow button{padding:7px 11px;font-size:12px}
+.dashKeyRow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d6d8ef}
+.dashKeyRow select{padding:5px 9px;font-size:12px}
+.dashHintBox{
+  padding:9px 11px;border-radius:10px;
+  background:#0a0c16;border:1px solid #242840;
+  font-size:12.5px;line-height:1.45;color:#cfd3ec;
+}
+.dashCustomPaths{display:grid;gap:7px;padding-top:4px;border-top:1px solid #23263c}
+.dashCustomHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dashCustomAdd{display:flex;gap:6px;flex-wrap:wrap}
+.dashCustomAdd input{flex:1;min-width:160px;padding:6px 10px;font-size:12px}
+.dashCustomAdd button{padding:6px 11px;font-size:12px}
+.dashPathChips{display:flex;flex-wrap:wrap;gap:6px}
+.dashPathChip{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:4px 8px;border-radius:8px;
+  background:#17192b;border:1px solid #303452;
+  font:600 11px/1.2 monospace;color:#d9dcf5;max-width:100%;
+}
+.dashPathChip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.dashPathChip button{
+  padding:1px 5px;font-size:11px;border-radius:5px;
+  border:0;background:#2a1f31;color:#ff9ab7;
+}
+.dashPathMsg{font:600 11px/1.3 monospace;color:var(--aqua);min-height:14px}
+
+/* Card 4: Launch & Status Strip + Checklist */
+.dashCtaCol{display:grid;gap:8px}
+.dashCtaCol .primary{padding:11px 16px;font-size:13.5px}
+.dashCtaRow{display:flex;gap:8px;flex-wrap:wrap}
+.dashCtaRow button{flex:1;padding:8px 11px;font-size:12.5px}
+.dashStatusStrip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.dashStatusPill{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 10px;border-radius:9px;
+  background:#0a0c16;border:1px solid #262942;
+  font:700 11px/1.2 monospace;color:var(--dim);
+}
+.dashStatusPill b{color:#cfd3eb}
+.dashStatusPill.on{border-color:#265b59;background:#102528;color:var(--aqua)}
+.dashStatusPill.on b{color:var(--aqua)}
+.dashChecklist{margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:12.5px;color:#cfd3ec}
+.dashChecklist li{display:flex;align-items:flex-start;gap:8px;line-height:1.4}
+.dashChecklist li span:first-child{
+  flex-shrink:0;width:18px;height:18px;border-radius:50%;
+  display:grid;place-items:center;
+  font:700 10px/1 monospace;background:#1b1e32;border:1px solid #353959;color:var(--aqua);
+  margin-top:1px;
+}
+
+@media(max-width:980px){
+  .dashHeader{grid-template-columns:1fr}
+  .dashHeaderRight{align-items:flex-start}
+  .dashGrid{grid-template-columns:1fr}
+}

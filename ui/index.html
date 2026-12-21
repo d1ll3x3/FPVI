@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/ui/fpvi.svg"><title>FPVI · Hangar</title>
+<link rel="stylesheet" href="/ui/style.css"><link rel="stylesheet" href="/ui/garage.css"><link rel="stylesheet" href="/ui/hud.css"><link rel="stylesheet" href="/ui/dashboard.css"><link rel="stylesheet" href="/ui/radio_tab.css">
+<header>
+  <button id="home" aria-label="FPVI"><img src="/ui/fpvi.svg" alt="FPVI"></button>
+  <span class="brand">FLIGHT SYSTEMS</span>
+  <div class="teleBar" aria-label="Live telemetry">
+    <span id="svcBadge" class="tBadge"><i class="dot"></i><span>400 Hz</span></span>
+    <button id="status" class="tBadge"></button>
+    <span id="activeDroneBadge" class="tBadge mono">4S · 315 g</span>
+    <span id="activeModeBadge" class="tBadge mono">ACRO</span>
+    <span id="menuOpenBadge" class="tBadge" hidden>F8</span>
+  </div>
+  <div class="headerActions">
+    <button id="importBtn" type="button" class="ghostBtn" title="Import JSON"></button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+    <button id="save" type="button"></button>
+    <select id="lang" aria-label="Language / Idioma"><option value="en">EN</option><option value="es">ES</option></select>
+  </div>
+</header>
+<div id="hero"><div><img src="/ui/fpvi.svg" alt="FPVI"><strong>FREESTYLE <i>×</i> ACRO</strong></div></div>
+<nav id="nav"></nav>
+<main><article><div class="line"><h2 id="heading"></h2><small id="build"></small></div><section id="panel"></section></article></main>
+<footer><span id="note"></span><span id="modeTag"></span></footer>
+<script src="/radio/radio.js"></script><script src="/ui/drone3d.js"></script><script src="/ui/hangar.js"></script><script src="/ui/studio.js"></script><script src="/ui/radio_tab.js"></script><script src="/ui/dashboard.js"></script><script src="/ui/menu.js"></script><script src="/ui/flight.js"></script></html>

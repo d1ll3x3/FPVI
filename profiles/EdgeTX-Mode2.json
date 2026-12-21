@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "stickMode": 2,
+  "pid": [
+    [60, 45, 35, 25, 90],
+    [60, 45, 35, 25, 90],
+    [100, 45, 0, 20, 90]
+  ],
+  "rates": [
+    [100, 10, 70],
+    [100, 10, 70],
+    [100, 10, 70]
+  ],
+  "camera": {
+    "fov": 110,
+    "tilt": 10,
+    "hud": true,
+    "cross": true
+  },
+  "devices": {
+    "EdgeTX Radio": [
+      {
+        "axis": 0,
+        "min": -1,
+        "center": 0,
+        "max": 1,
+        "invert": false,
+        "deadband": 0
+      },
+      {
+        "axis": 1,
+        "min": -1,
+        "center": 0,
+        "max": 1,
+        "invert": false,
+        "deadband": 0
+      },
+      {
+        "axis": 3,
+        "min": -1,
+        "center": 0,
+        "max": 1,
+        "invert": false,
+        "deadband": 0
+      },
+      {
+        "axis": 2,
+        "min": -1,
+        "center": 0,
+        "max": 1,
+        "invert": false,
+        "deadband": 0
+      }
+    ]
+  }
+}

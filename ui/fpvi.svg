@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="978" height="360" viewBox="0 0 326 120"><defs><linearGradient id="vi" x2="0" y2="1"><stop stop-color="#fff5a9"/><stop offset=".32" stop-color="#ff965f"/><stop offset=".64" stop-color="#ff3798"/><stop offset="1" stop-color="#965bff"/></linearGradient></defs>
+<g transform="translate(24 7) skewX(-12)" stroke="#130d2d" stroke-width="9" stroke-linejoin="round" paint-order="stroke">
+<path fill="white" fill-rule="evenodd" d="M0 16H76V36H25V47H62V66H25V92H0Z M72 16H127Q150 16 150 42T122 70H97V92H72Z M97 36V50H117Q125 50 125 43T117 36Z"/>
+<path fill="url(#vi)" d="M143 0H178L199 63L221 0H255L213 105H181Z M262 0H295V105H262Z"/>
+<path stroke="none" fill="#fff" opacity=".8" d="M150 5H175L176 8H152Z M224 5H248L246 8H223Z M267 5H290V8H267Z"/></g></svg>

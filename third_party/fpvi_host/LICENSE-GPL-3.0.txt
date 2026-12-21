@@ -1,0 +1,16 @@
+GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+The standalone module `fpvi_host.cpp` and its compiled binary `fpvi_host.asi`
+are licensed under the GNU General Public License, version 3.0 or (at your
+option) any later version, as published by the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+
+The full text of the GNU General Public License version 3.0 is available at:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+Source code for this module is provided in this directory as `fpvi_host.cpp`.
+Script-thread host technique adapted from https://github.com/d1ll3x3/larp-coop.

@@ -1,0 +1,37 @@
+FPVI Freeware License
+
+Copyright (c) 2026 vodka & pengVIn. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person to download,
+install, and use FPVI for personal, non-commercial purposes. You are also
+permitted to livestream, record, publish, and monetize gameplay videos,
+screenshots, and content created while using FPVI.
+
+Without prior written permission from the authors, you may NOT:
+  - sell, rent, lease, license, or place FPVI (binaries, assets, or source
+    code) behind a paywall or paid subscription;
+  - sublicense or commercially redistribute FPVI or derivative packages
+    containing FPVI binaries, assets, or source code;
+  - claim authorship of FPVI or misrepresent official affiliation.
+
+Redistribution of unmodified official release archives for free,
+non-commercial sharing is permitted provided this LICENSE file and
+NOTICE.md are kept intact and credit is given to vodka & pengVIn.
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Component Notice
+
+The standalone optional ASI host loader (`fpvi_host.asi` and its source at
+`third_party/fpvi_host/fpvi_host.cpp`, mirrored internally at
+`integrations/larp/fpvi_host.cpp`) is an independent module licensed separately
+under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See
+`third_party/fpvi_host/LICENSE-GPL-3.0.txt` and `NOTICE.md` for details.
