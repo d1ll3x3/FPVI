@@ -1,13 +1,19 @@
 @echo off
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+if exist "%~dp0fpvi.exe" (
+  start "" "%~dp0fpvi.exe"
+  exit /b 0
+)
 if not exist "build" mkdir "build"
 if not defined FPVI_RUNTIME_DIR set "FPVI_RUNTIME_DIR=%LOCALAPPDATA%\FPVI\runtime"
 if not exist "%FPVI_RUNTIME_DIR%" mkdir "%FPVI_RUNTIME_DIR%"
 
 set "BRIDGE_EXE=bridge\build-win\fpvi_bridge.exe"
+if not exist "%BRIDGE_EXE%" if exist "bridge\fpvi_bridge.exe" set "BRIDGE_EXE=bridge\fpvi_bridge.exe"
+if not exist "%BRIDGE_EXE%" if exist "fpvi_bridge.exe" set "BRIDGE_EXE=fpvi_bridge.exe"
 if not exist "%BRIDGE_EXE%" (
-  echo Missing %BRIDGE_EXE%. Cross-compile with bridge\build_win.sh first.
+  echo Missing %BRIDGE_EXE%. Build with build_win_msvc.cmd or bridge\build_win.sh first.
   pause
   exit /b 1
 )

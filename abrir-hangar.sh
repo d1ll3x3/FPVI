@@ -16,4 +16,16 @@ if ! hangar_ready; then
     exit 1
   fi
 fi
-exec chromium --app="$url/"
+for b in chromium chromium-browser google-chrome brave brave-browser microsoft-edge; do
+  if command -v "$b" >/dev/null 2>&1; then
+    exec "$b" --app="$url/"
+  fi
+done
+if command -v xdg-open >/dev/null 2>&1; then
+  exec xdg-open "$url/"
+fi
+if command -v firefox >/dev/null 2>&1; then
+  exec firefox "$url/"
+fi
+notify-send FPVI "No web browser found / No se encontró navegador web ($url/)" || true
+exit 1

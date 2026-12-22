@@ -10,6 +10,9 @@
 // GPL-3.0-or-later; este archivo se distribuye bajo la misma licencia.
 //
 // NUNCA se ha ejecutado en el juego: se compila y se prueba con un juego falso en Wine.
+#ifndef NOMINMAX
+#  define NOMINMAX
+#endif
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -27,9 +30,14 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <climits>
 #include <unordered_map>
 #include <vector>
-#include <x86intrin.h>
+#ifdef _MSC_VER
+#  include <intrin.h>
+#else
+#  include <x86intrin.h>
+#endif
 
 namespace {
 
@@ -63,6 +71,8 @@ void host_log(const char* fmt, ...)
 // ---- Imagen del juego -----------------------------------------------------------------
 constexpr std::uint32_t kStamp = 0x6AF783D4;     // TimeDateStamp del PE 1.0.2.1
 constexpr std::uint32_t kImageSize = 0x0B06D000; // SizeOfImage
+constexpr std::uint32_t kGetGameTimerRva = 0x3e85810;
+constexpr std::uint8_t kGetGameTimerHead[5] = {0x56, 0x48, 0x83, 0xec, 0x20};
 
 std::uintptr_t g_base = 0;
 std::size_t g_size = 0;
@@ -108,6 +118,60 @@ bool is_title(std::uintptr_t base, Pe& pe)
 
 Pe g_pe;
 
+bool is_readable_protect(DWORD protect) noexcept
+{
+    if (protect & (PAGE_GUARD | PAGE_NOACCESS)) return false;
+    const DWORD prot = protect & 0xFFu;
+    return prot == PAGE_READONLY || prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
+           prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE ||
+           prot == PAGE_EXECUTE_WRITECOPY;
+}
+
+bool is_exec_protect(DWORD protect) noexcept
+{
+    if (protect & (PAGE_GUARD | PAGE_NOACCESS)) return false;
+    const DWORD prot = protect & 0xFFu;
+    return prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ ||
+           prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
+}
+
+bool is_range_committed_readable(std::uintptr_t start, std::size_t len) noexcept
+{
+    if (len == 0 || start > UINTPTR_MAX - len) return false;
+    std::uintptr_t cur = start;
+    const std::uintptr_t end = start + len;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<void*>(cur), &mbi, sizeof mbi) || mbi.RegionSize == 0)
+            return false;
+        if (mbi.State != MEM_COMMIT || !is_readable_protect(mbi.Protect))
+            return false;
+        const std::uintptr_t reg_end = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (reg_end <= cur) return false;
+        cur = reg_end;
+    }
+    return true;
+}
+
+// Strict validation for non-MEM_IMAGE (manual-map) fallbacks so raw PE file buffers
+// in heap/cache memory are never mistaken for the mapped game image.
+bool is_mapped_title_fallback(std::uintptr_t base, const Pe& pe)
+{
+    if (pe.pdata_rva == 0 || pe.pdata_size < 12) return false;
+    if (static_cast<std::uint64_t>(pe.pdata_rva) + pe.pdata_size > pe.size) return false;
+    if (static_cast<std::uint64_t>(kGetGameTimerRva) + sizeof(kGetGameTimerHead) > pe.size) return false;
+    if (!is_range_committed_readable(base + pe.pdata_rva, pe.pdata_size)) return false;
+    MEMORY_BASIC_INFORMATION ride_mbi{};
+    const auto ride_addr = base + kGetGameTimerRva;
+    if (!VirtualQuery(reinterpret_cast<void*>(ride_addr), &ride_mbi, sizeof ride_mbi) ||
+        ride_mbi.RegionSize == 0 || ride_mbi.State != MEM_COMMIT || !is_exec_protect(ride_mbi.Protect)) {
+        return false;
+    }
+    std::uint8_t head[sizeof(kGetGameTimerHead)]{};
+    if (!read_mem(reinterpret_cast<void*>(ride_addr), head, sizeof head)) return false;
+    return std::memcmp(head, kGetGameTimerHead, sizeof kGetGameTimerHead) == 0;
+}
+
 bool find_title()
 {
 #ifdef FPVI_TEST // el «juego» es el ejecutable de la prueba
@@ -129,7 +193,7 @@ bool find_title()
             MODULEINFO mi{};
             if (!GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi)) continue;
             Pe pe;
-            if (mi.SizeOfImage >= 0x3e85810 + 0x400 && is_title(reinterpret_cast<std::uintptr_t>(mods[i]), pe)) {
+            if (mi.SizeOfImage >= kGetGameTimerRva + 0x400 && is_title(reinterpret_cast<std::uintptr_t>(mods[i]), pe)) {
                 g_base = reinterpret_cast<std::uintptr_t>(mods[i]);
                 g_size = pe.size;
                 g_pe = pe;
@@ -140,15 +204,40 @@ bool find_title()
     // Imágenes que no salen en la lista de módulos.
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
-    const auto max = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
-    for (int q = 0; at < max && q < 400000; ++q) {
+    const auto min_addr = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
+    const auto max_addr = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+
+    // Pasada 1: imagen PE real (MEM_IMAGE) mapeada en AllocationBase.
+    auto at = min_addr;
+    for (int q = 0; at < max_addr && q < 400000; ++q) {
         MEMORY_BASIC_INFORMATION r{};
         if (!VirtualQuery(reinterpret_cast<void*>(at), &r, sizeof r) || r.RegionSize == 0) break;
         const auto start = reinterpret_cast<std::uintptr_t>(r.BaseAddress);
         Pe pe;
         if (r.State == MEM_COMMIT && r.Type == MEM_IMAGE &&
             reinterpret_cast<std::uintptr_t>(r.AllocationBase) == start && is_title(start, pe)) {
+            g_base = start;
+            g_size = pe.size;
+            g_pe = pe;
+            return true;
+        }
+        const auto next = start + r.RegionSize;
+        if (next <= at) break;
+        at = next;
+    }
+
+    // Pasada 2: fallback estricto para cargadores manual-map (no MEM_IMAGE).
+    // Exige AllocationBase == start, .pdata legible y GET_GAME_TIMER ejecutable con prologo esperado.
+    at = min_addr;
+    for (int q = 0; at < max_addr && q < 400000; ++q) {
+        MEMORY_BASIC_INFORMATION r{};
+        if (!VirtualQuery(reinterpret_cast<void*>(at), &r, sizeof r) || r.RegionSize == 0) break;
+        const auto start = reinterpret_cast<std::uintptr_t>(r.BaseAddress);
+        Pe pe;
+        if (r.State == MEM_COMMIT && r.Type != MEM_IMAGE &&
+            reinterpret_cast<std::uintptr_t>(r.AllocationBase) == start &&
+            r.RegionSize >= 0x400 && is_readable_protect(r.Protect) &&
+            is_title(start, pe) && is_mapped_title_fallback(start, pe)) {
             g_base = start;
             g_size = pe.size;
             g_pe = pe;
@@ -239,7 +328,8 @@ struct Ride {
     std::vector<std::uint8_t> head; // primeras instrucciones enteras, sin RIP relativo
 };
 const Ride kRides[2] = {
-    {0x582c0998b0981713ull, 0x3e85810, {0x56, 0x48, 0x83, 0xec, 0x20}},             // GET_GAME_TIMER
+    {0x582c0998b0981713ull, kGetGameTimerRva,
+     {kGetGameTimerHead, kGetGameTimerHead + sizeof(kGetGameTimerHead)}},       // GET_GAME_TIMER
     {0xd1f0e9882bd42914ull, 0x3c07510, {0x56, 0x57, 0x48, 0x83, 0xec, 0x38}},       // DOES_ENTITY_EXIST
 };
 constexpr std::size_t kFirst = 8;
@@ -369,21 +459,47 @@ void ride(int which, Context* ctx)
 void __stdcall ride_0(Context* c) { ride(0, c); }
 void __stdcall ride_1(Context* c) { ride(1, c); }
 
-// Página escribible a menos de 2 GiB de la imagen, para los saltos de 5 bytes.
+// Página escribible a menos de 2 GiB de cualquier punto de la imagen, para saltos rel32.
 std::uint8_t* near_page(std::uintptr_t base, std::size_t size)
 {
     constexpr std::size_t granule = 0x10000;
+    constexpr std::uintptr_t max_reach = 0x7FFF0000ULL;
     if (size >= (1u << 30)) return nullptr;
-    const std::uintptr_t above = (base + size + granule - 1) / granule * granule;
-    for (std::size_t k = 0; k < (1u << 14); ++k) {
-        const std::uintptr_t hints[2] = {base >= (k + 1) * granule ? base - (k + 1) * granule : 0,
-                                         above + k * granule};
-        for (const auto hint : hints) {
-            if (!hint) continue;
-            void* p = VirtualAlloc(reinterpret_cast<void*>(hint), 4096, MEM_COMMIT | MEM_RESERVE,
+    const std::uintptr_t img_end = base + size;
+    const std::uintptr_t min_addr = (img_end > max_reach) ? ((img_end - max_reach + granule - 1) / granule * granule) : granule;
+    const std::uintptr_t max_addr = (base <= UINTPTR_MAX - max_reach) ? ((base + max_reach) / granule * granule) : (UINTPTR_MAX / granule * granule);
+
+    // Search upward from image end using VirtualQuery to skip multi-GB reservations quickly.
+    for (std::uintptr_t cur = (img_end + granule - 1) / granule * granule; cur <= max_addr;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<void*>(cur), &mbi, sizeof mbi) || mbi.RegionSize == 0) break;
+        if (mbi.State == MEM_FREE) {
+            const std::uintptr_t aligned = ( std::max<std::uintptr_t>(cur, reinterpret_cast<std::uintptr_t>(mbi.BaseAddress)) + granule - 1 ) / granule * granule;
+            const std::uintptr_t reg_end = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+            if (aligned + 4096 <= reg_end && aligned <= max_addr) {
+                void* p = VirtualAlloc(reinterpret_cast<void*>(aligned), 4096, MEM_COMMIT | MEM_RESERVE,
+                                       PAGE_EXECUTE_READWRITE);
+                if (p) return static_cast<std::uint8_t*>(p);
+            }
+        }
+        const std::uintptr_t next = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (next <= cur) break;
+        cur = (next + granule - 1) / granule * granule;
+    }
+
+    // Search downward from image base.
+    std::uintptr_t hi = (base / granule) * granule;
+    while (hi >= min_addr + granule) {
+        const std::uintptr_t probe = hi - granule;
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<void*>(probe), &mbi, sizeof mbi) || mbi.RegionSize == 0) break;
+        if (mbi.State == MEM_FREE && probe >= min_addr) {
+            void* p = VirtualAlloc(reinterpret_cast<void*>(probe), 4096, MEM_COMMIT | MEM_RESERVE,
                                    PAGE_EXECUTE_READWRITE);
             if (p) return static_cast<std::uint8_t*>(p);
         }
+        const std::uintptr_t reg_base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+        hi = (reg_base < probe) ? ((reg_base / granule) * granule) : probe;
     }
     return nullptr;
 }
@@ -614,6 +730,11 @@ struct Overlay {
     static constexpr int kTextW = 2048, kTextH = 128;
     std::unordered_map<int, HFONT> fonts;
     vise_draw_api_v1 api{};
+    bool drew_any = false;
+    int dirty_x0 = 0, dirty_y0 = 0, dirty_x1 = 0, dirty_y1 = 0;
+    int prev_x0 = 0, prev_y0 = 0, prev_x1 = 0, prev_y1 = 0;
+    bool visible = false;
+    int shown_x = INT_MIN, shown_y = INT_MIN, shown_w = 0, shown_h = 0;
 
     Overlay()
     {
@@ -693,6 +814,12 @@ struct Overlay {
         bits = static_cast<std::uint8_t*>(p);
         width = W;
         height = H;
+        std::memset(bits, 0, static_cast<std::size_t>(width) * height * 4);
+        prev_x0 = prev_y0 = prev_x1 = prev_y1 = 0;
+        dirty_x0 = W;
+        dirty_y0 = H;
+        dirty_x1 = dirty_y1 = 0;
+        drew_any = false;
         if (!tdc) {
             HDC screen2 = GetDC(nullptr);
             BITMAPINFO tb{};
@@ -717,7 +844,42 @@ struct Overlay {
         return true;
     }
 
-    void clear() { std::memset(bits, 0, static_cast<std::size_t>(width) * height * 4); }
+    void mark_dirty(int x0, int y0, int x1, int y1)
+    {
+        if (x1 <= x0 || y1 <= y0) return;
+        drew_any = true;
+        if (x0 < dirty_x0) dirty_x0 = x0;
+        if (y0 < dirty_y0) dirty_y0 = y0;
+        if (x1 > dirty_x1) dirty_x1 = x1;
+        if (y1 > dirty_y1) dirty_y1 = y1;
+    }
+
+    void begin_frame()
+    {
+        const int x0 = std::clamp(prev_x0, 0, width);
+        const int x1 = std::clamp(prev_x1, 0, width);
+        const int y0 = std::clamp(prev_y0, 0, height);
+        const int y1 = std::clamp(prev_y1, 0, height);
+        if (x1 > x0 && y1 > y0) {
+            const std::size_t row_bytes = static_cast<std::size_t>(x1 - x0) * 4;
+            for (int y = y0; y < y1; ++y) {
+                std::memset(bits + (static_cast<std::size_t>(y) * width + x0) * 4, 0, row_bytes);
+            }
+        }
+        drew_any = false;
+        dirty_x0 = width;
+        dirty_y0 = height;
+        dirty_x1 = 0;
+        dirty_y1 = 0;
+    }
+
+    void finish_frame()
+    {
+        prev_x0 = dirty_x0;
+        prev_y0 = dirty_y0;
+        prev_x1 = dirty_x1;
+        prev_y1 = dirty_y1;
+    }
 
     static std::uint8_t clamp_byte(float v)
     {
@@ -728,31 +890,69 @@ struct Overlay {
     void blend(int x, int y, float r, float g, float b, float a)
     {
         if (x < 0 || y < 0 || x >= width || y >= height || a <= 0) return;
+        mark_dirty(x, y, x + 1, y + 1);
         std::uint8_t* p = bits + (static_cast<std::size_t>(y) * width + x) * 4;
-        const float da = p[3] / 255.0f;
-        const float dr = p[2] / 255.0f, dg = p[1] / 255.0f, db = p[0] / 255.0f;
-        const float sr = r * a, sg = g * a, sb = b * a;
-        const float oa = a + da * (1.0f - a);
-        p[0] = clamp_byte(sb + db * (1.0f - a));
-        p[1] = clamp_byte(sg + dg * (1.0f - a));
-        p[2] = clamp_byte(sr + dr * (1.0f - a));
-        p[3] = clamp_byte(oa);
+        const std::uint32_t sa = clamp_byte(a);
+        if (sa == 0) return;
+        const std::uint32_t sb = clamp_byte(b * a);
+        const std::uint32_t sg = clamp_byte(g * a);
+        const std::uint32_t sr = clamp_byte(r * a);
+        if (sa >= 255u) {
+            p[0] = static_cast<std::uint8_t>(sb);
+            p[1] = static_cast<std::uint8_t>(sg);
+            p[2] = static_cast<std::uint8_t>(sr);
+            p[3] = 255u;
+            return;
+        }
+        const std::uint32_t inv = 255u - sa;
+        p[0] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sb + (p[0] * inv + 127u) / 255u));
+        p[1] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sg + (p[1] * inv + 127u) / 255u));
+        p[2] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sr + (p[2] * inv + 127u) / 255u));
+        p[3] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sa + (p[3] * inv + 127u) / 255u));
     }
 
     void rect(float x, float y, float w, float h, float r, float g, float b, float a, float rounding)
     {
         if (w <= 0 || h <= 0 || a <= 0) return;
-        const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
-        const int x1 = static_cast<int>(std::ceil(x + w)), y1 = static_cast<int>(std::ceil(y + h));
+        const int x0 = std::max(0, static_cast<int>(std::floor(x)));
+        const int y0 = std::max(0, static_cast<int>(std::floor(y)));
+        const int x1 = std::min(width, static_cast<int>(std::ceil(x + w)));
+        const int y1 = std::min(height, static_cast<int>(std::ceil(y + h)));
+        if (x1 <= x0 || y1 <= y0) return;
         const float rad = rounding > 0 ? std::min({rounding, w / 2, h / 2}) : 0.0f;
-        for (int py = std::max(y0, 0); py < std::min(y1, height); ++py) {
-            for (int px = std::max(x0, 0); px < std::min(x1, width); ++px) {
-                if (rad > 0) {
-                    const float cx = px + 0.5f, cy = py + 0.5f;
-                    const float dx = std::max({x + rad - cx, cx - (x + w - rad), 0.0f});
-                    const float dy = std::max({y + rad - cy, cy - (y + h - rad), 0.0f});
-                    if (dx * dx + dy * dy > rad * rad) continue;
+        if (rad <= 0.0f) {
+            const std::uint32_t sa = clamp_byte(a);
+            if (sa == 0) return;
+            mark_dirty(x0, y0, x1, y1);
+            const std::uint32_t sb = clamp_byte(b * a);
+            const std::uint32_t sg = clamp_byte(g * a);
+            const std::uint32_t sr = clamp_byte(r * a);
+            if (sa >= 255u) {
+                const std::uint32_t px32 = sb | (sg << 8) | (sr << 16) | 0xFF000000u;
+                for (int py = y0; py < y1; ++py) {
+                    auto* row32 = reinterpret_cast<std::uint32_t*>(bits + static_cast<std::size_t>(py) * width * 4);
+                    for (int px = x0; px < x1; ++px) row32[px] = px32;
                 }
+            } else {
+                const std::uint32_t inv = 255u - sa;
+                for (int py = y0; py < y1; ++py) {
+                    std::uint8_t* p = bits + (static_cast<std::size_t>(py) * width + x0) * 4;
+                    for (int px = x0; px < x1; ++px, p += 4) {
+                        p[0] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sb + (p[0] * inv + 127u) / 255u));
+                        p[1] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sg + (p[1] * inv + 127u) / 255u));
+                        p[2] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sr + (p[2] * inv + 127u) / 255u));
+                        p[3] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, sa + (p[3] * inv + 127u) / 255u));
+                    }
+                }
+            }
+            return;
+        }
+        for (int py = y0; py < y1; ++py) {
+            for (int px = x0; px < x1; ++px) {
+                const float cx = px + 0.5f, cy = py + 0.5f;
+                const float dx = std::max({x + rad - cx, cx - (x + w - rad), 0.0f});
+                const float dy = std::max({y + rad - cy, cy - (y + h - rad), 0.0f});
+                if (dx * dx + dy * dy > rad * rad) continue;
                 blend(px, py, r, g, b, a);
             }
         }
@@ -911,14 +1111,24 @@ struct Overlay {
 
     void hide()
     {
-        if (window) ShowWindow(window, SW_HIDE);
+        if (window && visible) {
+            ShowWindow(window, SW_HIDE);
+            visible = false;
+        }
     }
 
     void show(POINT at, int W, int H)
     {
         if (!ensure_window() || !dc) return;
-        SetWindowPos(window, HWND_TOPMOST, at.x, at.y, W, H,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+        if (!visible || at.x != shown_x || at.y != shown_y || W != shown_w || H != shown_h) {
+            SetWindowPos(window, HWND_TOPMOST, at.x, at.y, W, H,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+            visible = true;
+            shown_x = at.x;
+            shown_y = at.y;
+            shown_w = W;
+            shown_h = H;
+        }
         SIZE size{W, H};
         POINT src{0, 0};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -1004,11 +1214,19 @@ DWORD WINAPI overlay_thread(void*)
             Sleep(16);
             continue;
         }
-        overlay.clear();
+        overlay.begin_frame();
         overlay.api.viewport_width = static_cast<float>(W);
         overlay.api.viewport_height = static_cast<float>(H);
         for (const auto& cb : cbs) {
             try { cb.fn(cb.user, &overlay.api); } catch (...) {}
+        }
+        overlay.finish_frame();
+        if (!overlay.drew_any) {
+            // Keep overlay hidden when FPV camera is inactive so D3D12 DirectFlip,
+            // NVIDIA G-Sync, DLSS Frame Generation, and raw mouse capture stay unobstructed.
+            overlay.hide();
+            Sleep(32);
+            continue;
         }
         POINT at{0, 0};
         ClientToScreen(game, &at);
@@ -1142,6 +1360,22 @@ DWORD WINAPI worker(void*)
         return 0;
     }
 
+#ifndef FPVI_TEST
+    // If real VISE (vise_core.dll) is active in this process and already initialized fpvi_vodka.asi,
+    // stand down cleanly without installing duplicate script-thread detours.
+    if (GetModuleHandleW(L"vise_core.dll") != nullptr) {
+        if (HMODULE existing = GetModuleHandleW(L"fpvi_vodka.asi")) {
+            using ActiveFn = int (__cdecl*)(void);
+            if (auto is_active = reinterpret_cast<ActiveFn>(reinterpret_cast<void*>(GetProcAddress(existing, "fpvi_plugin_is_active")))) {
+                if (is_active() != 0) {
+                    host_log("anfitrion: VISE activo en el proceso; cediendo fpvi_vodka.asi a VISE");
+                    return 0;
+                }
+            }
+        }
+    }
+#endif
+
     std::uint8_t* page = near_page(g_base, g_size);
     if (!page) { host_log("anfitrion: no hay pagina cerca de la imagen"); return 0; }
     int rides = 0;
@@ -1175,7 +1409,11 @@ DWORD WINAPI worker(void*)
     info.abi_minor = VISE_ABI_MINOR;
     const vise_status_t st = init(&g_host, &info);
     if (st != VISE_OK) {
-        host_log("anfitrion: el plugin rechazo el arranque (%d)", static_cast<int>(st));
+        if (st == VISE_ERR_ALREADY_REGISTERED) {
+            host_log("anfitrion: fpvi_vodka.asi ya estaba activo bajo otro anfitrion VISE");
+        } else {
+            host_log("anfitrion: el plugin rechazo el arranque (%d)", static_cast<int>(st));
+        }
         g_shutdown = nullptr;
         return 0;
     }

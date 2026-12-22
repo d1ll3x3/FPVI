@@ -17,6 +17,7 @@ All core FPVI components are clean-room implementations authored from first prin
 | :--- | :--- | :--- |
 | **PengVIn** (`pengvin_mod.h`, mod ABI 1.4) | Target native Linux runtime; story-mode camera, input lock, and GPU `draw_mesh` interface. | Interface header only (not bundled) |
 | **Vodka & larp** (`vise.h`, VISE plugin ABI 1.8, build `1.0.2.1`) | Target Windows and Wine/Proton runtimes supported by `fpvi_vodka.asi` and `fpvi_host.asi`. | Interface header only (not bundled) |
+| **CPython 3.12 Embeddable Runtime** (`python/`) | Zero-install Python 3.12 runtime bundled inside Windows and Universal release archives for `fpvi_pilot.py` and launcher helpers. | `Python Software Foundation License Version 2` (`python/LICENSE.txt`) |
 | **[d1ll3x3/larp-coop](https://github.com/d1ll3x3/larp-coop)** | Script-thread host technique adapted solely in the standalone optional `fpvi_host.asi` loader (`third_party/fpvi_host/fpvi_host.cpp`). | `GPL-3.0-or-later` |
 | **Community Native Hash Catalog** | Reference native command identifiers used for camera, focus, entity, and shapetest integration. | `CC BY 4.0` |
 

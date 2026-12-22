@@ -51,8 +51,8 @@
 
 1. **Extrae y abre el Hangar.** Descomprime la versión en una carpeta propia y ejecuta `abrir-hangar.bat` (Windows) o `./abrir-hangar.sh` (Linux). Hangar Studio se abrirá localmente en tu navegador en `127.0.0.1:8765`.
 2. **Calibra tu emisora.** Ve a la pestaña **Radio**, elige `EdgeTX-Mode2` o un perfil de mando, comprueba los ejes, topes e interruptor de armado en vivo y guarda tu calibración.
-3. **Instala el plugin.** En Linux, ejecuta `./instalar.py instalar --raiz /ruta/al/juego`. En Windows, copia `plugins/vodka/fpvi_vodka.asi`, `fpvi_host.asi` y `fpvi_vodka.ini` en la carpeta de plugins de tu juego.
-4. **Lanza y despega.** Inicia `volar-gta.bat` o `./volar-gta.sh`, entra en modo libre, pulsa **F7** (o la tecla configurada) para activar la cámara FPV y **F8** en cualquier momento para abrir Live Studio.
+3. **Instala el plugin.** En Hangar Studio, selecciona tu build de **Vodka / larp / PengVIn** y pulsa **Lanzar** para instalar el plugin automáticamente — o a mano en Windows, copia `plugins/vodka/fpvi_vodka.asi`, `fpvi_host.asi` y `fpvi_vodka.ini` en la carpeta `mods\` junto a `vodka.exe` (si usas **VISE**, copia solo `fpvi_vodka.asi` y `fpvi_vodka.ini` en la carpeta `plugins\` de VISE). En Linux, ejecuta `./instalar.py instalar --raiz /ruta/al/juego`.
+4. **Lanza y despega.** Lanza desde Hangar Studio (o ejecuta `volar-gta.bat` / `./volar-gta.sh`), entra en modo libre, pulsa **F4** en Vodka/larp (**F7** en PengVIn) para activar la cámara FPV y **F8** en cualquier momento para abrir Live Studio.
 
 ## Hangar Studio
 

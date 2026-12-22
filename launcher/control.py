@@ -114,17 +114,37 @@ def _win_audio_enabled(perfil_path):
     return True
 
 
+def _win_orphan_audio():
+    try:
+        out = subprocess.check_output(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { $_.Name -eq 'fpvi_sonido.exe' } | "
+                "ForEach-Object { $_.ProcessId }",
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(s) for line in out.splitlines() if (s := line.strip()).isdigit()]
+
+
 def _stop_win_audio():
     pf = _win_audio_pid_file()
+    pids = set(_win_orphan_audio())
     try:
         pid = int(pf.read_text(encoding="utf-8").strip())
+        if pid > 0:
+            pids.add(pid)
     except (OSError, ValueError):
-        return
-    if _win_pid_alive(pid):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+        pass
+    for pid in pids:
+        if _win_pid_alive(pid):
+            terminar(pid)
     try:
         pf.unlink(missing_ok=True)
     except OSError:
@@ -183,10 +203,22 @@ def lanzadores():
 
 
 def _win_pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
     try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        SYNCHRONIZE = 0x00100000
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000
+        WAIT_TIMEOUT = 0x00000102
+        h = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not h:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(h, 0) == WAIT_TIMEOUT
+        finally:
+            kernel32.CloseHandle(h)
+    except (OSError, AttributeError):
         return False
 
 
@@ -211,10 +243,10 @@ def _win_tasklist_names():
 
 def _is_game_exe_name(name):
     low = name.lower()
-    if low in ("vodka-launcher", "vodka-launcher.exe", "larp-launcher.exe", "larplauncher.exe",
-               "game_scarlett_master.exe"):
+    if low in ("vodka-launcher", "vodka-launcher.exe", "tequila-launcher.exe",
+               "larp-launcher.exe", "larplauncher.exe", "game_scarlett_master.exe"):
         return True
-    if low.startswith("vodka") and low.endswith(".exe"):
+    if (low.startswith("vodka") or low.startswith("tequila")) and low.endswith(".exe"):
         return True
     if low.startswith("larp") and low.endswith(".exe"):
         return True
@@ -244,8 +276,21 @@ def juego_abierto():
 
 
 def terminar(pid):
-    """Send SIGTERM safely via pidfd on Linux (or terminate on Windows)."""
+    """Send SIGTERM safely via pidfd on Linux (or TerminateProcess on Windows)."""
     if IS_WIN:
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            PROCESS_TERMINATE = 0x0001
+            h = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+            if h:
+                try:
+                    kernel32.TerminateProcess(h, 0)
+                finally:
+                    kernel32.CloseHandle(h)
+                return
+        except (OSError, AttributeError):
+            pass
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
@@ -350,7 +395,8 @@ _GENERIC_TOKENS = frozenset({
 })
 _GAMEPAD_HINTS = (
     "gamesir", "xbox", "dualsense", "dualshock", "playstation",
-    "switch pro", "8bitdo", "standard gamepad", "logitech f310", "logitech f710",
+    "switch pro", "pro controller", "joy-con", "nintendo", "8bitdo",
+    "standard gamepad", "logitech f310", "logitech f710",
 )
 
 
@@ -397,8 +443,8 @@ def _ident_matches(ident, nombre, ruta_js):
     else:
         vid_pid_id = _usb_vid_pid_from_id(ident)
         if vid_pid_id is not None:
-            vid_pid_sys = _usb_vid_pid_from_sysfs(ruta_js)
-            if vid_pid_sys is not None and vid_pid_id == vid_pid_sys:
+            vid_pid_dev = _usb_vid_pid_from_id(nombre) or _usb_vid_pid_from_sysfs(ruta_js)
+            if vid_pid_dev is not None and vid_pid_id == vid_pid_dev:
                 normal_score = 3
     id_low = ident.lower()
     nm_low = nombre.lower()
@@ -440,7 +486,7 @@ def dispositivo_compatible(perfil, conectados):
                 continue
             try:
                 _, mapa = fp.elegir_dispositivo({"devices": {ident: ids[ident]}})
-                mapa = fp.ajustar_ejes(mapa, ident, codigos)
+                mapa = fp.ajustar_ejes(mapa, ident, codigos, ruta=ruta)
             except fp.Fallo:
                 continue
             if all(m["axis"] < len(codigos) for m in mapa):
@@ -449,18 +495,64 @@ def dispositivo_compatible(perfil, conectados):
     return best
 
 
-def _fallback_edgetx(conectados):
+def _is_virtual_stick(nombre):
+    low = (nombre or "").lower()
+    return "1234" in low and "bead" in low or "vjoy" in low
+
+
+def _fallback_gamepad(conectados):
+    """Return (path, name, id, device_map) with Mode 2 mapping for physical gamepads."""
+    for ruta, nombre, codigos in conectados:
+        if len(codigos) < 4 or not _es_mando_gamepad(nombre) or _is_virtual_stick(nombre):
+            continue
+        is_di = isinstance(ruta, str) and ruta.startswith("dinput:")
+        is_xi = isinstance(ruta, str) and ruta.startswith("xinput:")
+        if is_xi:
+            # XInputMando axis order matches Linux joydev: 0=LX, 1=LY, 2=LT, 3=RX, 4=RY, 5=RT.
+            roll_ax, pitch_ax, yaw_ax, gas_ax = 3, 4, 0, 1
+        elif is_di and len(codigos) == 4:
+            # 4-axis HID DirectInput gamepad (e.g. Switch Pro Controller): [0=X(LX), 1=Y(LY), 2=Z(RX), 3=Rz(RY)].
+            roll_ax, pitch_ax, yaw_ax, gas_ax = 2, 3, 0, 1
+        elif is_di and len(codigos) == 6:
+            # 6-axis HID DirectInput gamepad (e.g. DS4/DualSense): [0=X(LX), 1=Y(LY), 2=Z(RX), 3=Rx(L2), 4=Ry(R2), 5=Rz(RY)].
+            roll_ax, pitch_ax, yaw_ax, gas_ax = 2, 5, 0, 1
+        elif len(codigos) >= 5:
+            # Standard joydev / Linux gamepad: 0=LX, 1=LY, 3=RX, 4=RY.
+            roll_ax, pitch_ax, yaw_ax, gas_ax = 3, 4, 0, 1
+        else:
+            roll_ax, pitch_ax, yaw_ax, gas_ax = 2, 3, 0, 1
+        dev_map = [
+            {"axis": roll_ax, "min": -1, "max": 1, "invert": False, "deadband": 0},
+            {"axis": pitch_ax, "min": -1, "max": 1, "invert": True, "deadband": 0},
+            {"axis": yaw_ax, "min": -1, "max": 1, "invert": False, "deadband": 0.06},
+            {"axis": gas_ax, "min": -1, "max": 1, "invert": True, "deadband": 0},
+        ]
+        return ruta, nombre, "Gamepad Mode 2", dev_map
+    return None
+
+
+def _fallback_edgetx(conectados, allow_gamepads=True):
     """Return (path, name, id, device_map) using profiles/EdgeTX-Mode2.json for 4+ axis radios."""
     edgetx_path = RAIZ / "profiles/EdgeTX-Mode2.json"
     if not edgetx_path.is_file():
         return None
     try:
         edgetx = fp.cargar_perfil(edgetx_path)
-        ed_id, ed_mapa = fp.elegir_dispositivo(edgetx)
+        ed_id, _ = fp.elegir_dispositivo(edgetx)
     except fp.Fallo:
         return None
+    # 1. Prefer physical non-gamepad 4+ axis radios (EdgeTX / OpenTX).
     for ruta, nombre, codigos in conectados:
-        if len(codigos) >= 4 and not _es_mando_gamepad(nombre):
+        if len(codigos) >= 4 and not _es_mando_gamepad(nombre) and not _is_virtual_stick(nombre):
+            return ruta, nombre, ed_id, edgetx["devices"][ed_id]
+    # 2. Next allow any physical 4+ axis gamepad only when explicitly permitted.
+    if allow_gamepads:
+        for ruta, nombre, codigos in conectados:
+            if len(codigos) >= 4 and not _is_virtual_stick(nombre):
+                return ruta, nombre, ed_id, edgetx["devices"][ed_id]
+    # 3. Final fallback: virtual stick (never pick a physical gamepad when allow_gamepads=False).
+    for ruta, nombre, codigos in conectados:
+        if len(codigos) >= 4 and (allow_gamepads or not _es_mando_gamepad(nombre)):
             return ruta, nombre, ed_id, edgetx["devices"][ed_id]
     return None
 
@@ -487,14 +579,29 @@ def preparar_perfil(estricto=False):
                 avisos.append("El perfil no trae este mando: se usan los ejes de serie del GameSir.")
             perfil = {**perfil, "devices": serie["devices"]}
         else:
-            edgetx_fb = _fallback_edgetx(conectados)
-            if not edgetx_fb:
-                raise Error(SIN_PILOTO, "No hay ningún mando conectado que sirva para este perfil.")
-            ruta_js, nombre, ident, ed_map = edgetx_fb
-            elegido = (ruta_js, nombre, ident)
-            perfil = {**perfil, "devices": {ident: ed_map}}
-            usando_edgetx = True
-            avisos.append("Using default EdgeTX AETR Mode 2 mapping (open Radio Studio to calibrate).")
+            edgetx_fb = _fallback_edgetx(conectados, allow_gamepads=False)
+            # Only prefer EdgeTX fallback ahead of a physical gamepad when a real non-gamepad radio is attached.
+            if edgetx_fb and not _is_virtual_stick(edgetx_fb[1]):
+                ruta_js, nombre, ident, ed_map = edgetx_fb
+                elegido = (ruta_js, nombre, ident)
+                perfil = {**perfil, "devices": {ident: ed_map}}
+                usando_edgetx = True
+                avisos.append("Using default EdgeTX AETR Mode 2 mapping (open Radio Studio to calibrate).")
+            else:
+                gp_fb = _fallback_gamepad(conectados)
+                if gp_fb:
+                    ruta_js, nombre, ident, gp_map = gp_fb
+                    elegido = (ruta_js, nombre, ident)
+                    perfil = {**perfil, "devices": {ident: gp_map}}
+                    avisos.append("Using default Gamepad Mode 2 mapping (open Radio Studio to calibrate).")
+                elif edgetx_fb:
+                    ruta_js, nombre, ident, ed_map = edgetx_fb
+                    elegido = (ruta_js, nombre, ident)
+                    perfil = {**perfil, "devices": {ident: ed_map}}
+                    usando_edgetx = True
+                    avisos.append("Using default EdgeTX AETR Mode 2 mapping (open Radio Studio to calibrate).")
+                else:
+                    raise Error(SIN_PILOTO, "No hay ningún mando conectado que sirva para este perfil.")
     ruta_js, nombre, ident = elegido
     raw_aux = perfil.get("aux")
     dev_aux = None
@@ -707,8 +814,29 @@ def _find_asi(candidates):
     return None
 
 
+def _detect_vise_plugins_dir(exe_dir):
+    """If VISE (vise_core.dll + active xinput1_4.dll) is installed next to exe_dir, return its plugins folder."""
+    if not (exe_dir / "vise_core.dll").is_file() or not (exe_dir / "xinput1_4.dll").is_file():
+        return None
+    plugins_rel = "plugins"
+    ini_path = exe_dir / "vise.ini"
+    if ini_path.is_file():
+        try:
+            for raw in ini_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                line = raw.split(";", 1)[0].split("#", 1)[0].strip()
+                if "=" not in line:
+                    continue
+                k, v = [x.strip() for x in line.split("=", 1)]
+                if k.lower() == "plugins_dir" and v and not os.path.isabs(v) and ".." not in Path(v).parts:
+                    plugins_rel = v
+                    break
+        except OSError:
+            pass
+    return exe_dir / plugins_rel
+
+
 def _stage_windows_mods(exe_path, familia, tecla):
-    """Stage fpvi_host.asi, fpvi_vodka.asi, and fpvi_vodka.ini on native Windows."""
+    """Stage FPVI ASI plugin(s) and fpvi_vodka.ini on native Windows (supporting VISE or standalone host)."""
     host = _find_asi(builds.ASI_HOST_CANDIDATES)
     plugin = _find_asi(builds.ASI_PLUGIN_CANDIDATES)
     if not host or not plugin:
@@ -726,6 +854,23 @@ def _stage_windows_mods(exe_path, familia, tecla):
     if not replaced:
         out_lines.append(f"key={tecla}")
     ini_body = "\n".join(out_lines) + "\n"
+
+    vise_plugins = _detect_vise_plugins_dir(exe_path.parent)
+    if vise_plugins is not None:
+        try:
+            vise_plugins.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(plugin, vise_plugins / "fpvi_vodka.asi")
+            (vise_plugins / "fpvi_vodka.ini").write_text(ini_body, encoding="utf-8")
+            # Remove standalone fpvi_host.asi so VISE hosts fpvi_vodka.asi directly (with native D3D12 overlay).
+            for stale in (vise_plugins / "fpvi_host.asi", exe_path.parent / "mods/fpvi_host.asi",
+                          exe_path.parent / "mods/fpvi_vodka.asi", exe_path.parent / "mods/fpvi_vodka.ini"):
+                try:
+                    stale.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return vise_plugins, {}
+        except OSError:
+            pass
 
     target = exe_path.parent / "mods"
     extra_env = {}
@@ -745,15 +890,91 @@ def _stage_windows_mods(exe_path, familia, tecla):
     return target, extra_env
 
 
+def _find_larp_title_exe(pkg_dir, exe_dir):
+    """Locate game_scarlett_master.exe via game-dir.txt, LARP_GAME_DIR, or sibling folders."""
+    candidates = []
+    for gd_file in (pkg_dir / "game-dir.txt", exe_dir / "game-dir.txt"):
+        if gd_file.is_file():
+            try:
+                raw = gd_file.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+                if raw and raw[0].strip():
+                    candidates.append(Path(raw[0].strip()))
+            except OSError:
+                pass
+    env_gd = os.environ.get("LARP_GAME_DIR", "").strip()
+    if env_gd:
+        candidates.append(Path(os.path.expandvars(os.path.expanduser(env_gd))))
+    parent = pkg_dir.parent
+    if parent.is_dir():
+        try:
+            for entry in sorted(parent.iterdir()):
+                if entry.is_dir() and entry != pkg_dir:
+                    candidates.append(entry)
+        except OSError:
+            pass
+    for folder in candidates:
+        exe = folder / "game_scarlett_master.exe"
+        if exe.is_file():
+            return exe
+    return None
+
+
+def _build_windows_launch(exe_path, familia):
+    """Return (cmd_list, cwd, env_extra, status_msg) for Windows Vodka/LARP builds.
+
+    Rule: if the build has a launcher (GUI .exe or launcher.ps1), open the launcher;
+    otherwise launch the game directly (launch.ps1 or `larp.exe run <title> --execute`).
+    """
+    exe_dir = exe_path.parent
+    pkg_dir = exe_dir.parent if exe_dir.name.lower() == "bin" else exe_dir
+
+    # 1. Official GUI launcher executable (e.g. vodka-launcher.exe, larp-launcher.exe).
+    names = ("vodka-launcher.exe", "tequila-launcher.exe") if familia == "vodka" else ("larp-launcher.exe", "LarpLauncher.exe")
+    for folder in (exe_dir, pkg_dir):
+        for n in names:
+            cand = builds.en_carpeta(folder, n)
+            if cand is not None:
+                label = "Vodka" if familia == "vodka" else "LARP"
+                return [str(cand)], cand.parent, {}, f"Launcher de {label} abierto: pulsa Jugar en él."
+
+    if familia == "larp":
+        # 2. PowerShell GUI launcher (e.g. Larp-amd-4.6.1/bin/launcher.ps1).
+        for ps_launcher in (exe_dir / "launcher.ps1", pkg_dir / "bin" / "launcher.ps1", pkg_dir / "launcher.ps1"):
+            if ps_launcher.is_file():
+                cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(ps_launcher)]
+                return cmd, pkg_dir, {}, "Launcher de LARP abierto: pulsa Jugar en él."
+
+        # 3. Direct non-interactive launch script (e.g. Larp-1.3.1-amd/bin/launch.ps1; avoids .cmd pause).
+        for ps_direct in (exe_dir / "launch.ps1", pkg_dir / "bin" / "launch.ps1", pkg_dir / "launch.ps1"):
+            if ps_direct.is_file():
+                cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_direct)]
+                if (pkg_dir / "series-s.cmd").is_file():
+                    cmd.append("-SeriesS")
+                return cmd, pkg_dir, {}, "Juego abriéndose."
+
+        # 4. Direct larp.exe invocation when neither launcher nor launch.ps1 is present.
+        title_exe = _find_larp_title_exe(pkg_dir, exe_dir)
+        if title_exe is None:
+            raise Error(SIN_JUEGO, "No se encontró game_scarlett_master.exe; configura game-dir.txt en la build de LARP.")
+        env_extra = {
+            "LARP_CACHE_DIR": str(pkg_dir / "cache"),
+            "LARP_DATA_DIR": str(pkg_dir / "data"),
+        }
+        if (exe_dir / "dlss").is_dir():
+            env_extra["LARP_DLSS_PATH"] = str(exe_dir / "dlss")
+        if (exe_dir / "fsr").is_dir():
+            env_extra["LARP_FSR_PATH"] = str(exe_dir / "fsr")
+        cmd = [str(exe_path), "run", str(title_exe), "--execute", "--console", "series-s", "--", "-skipToIIS"]
+        return cmd, pkg_dir, env_extra, "Juego abriéndose."
+
+    # Non-LARP build without a separate launcher executable: launch directly.
+    return [str(exe_path)], exe_dir, {}, "Juego abriéndose."
+
+
 def _pick_windows_launcher(exe_path, familia):
-    """Choose official launcher executable next to `exe_path`, or the exe itself."""
-    folder = exe_path.parent
-    names = ("vodka-launcher.exe",) if familia == "vodka" else ("larp-launcher.exe", "LarpLauncher.exe")
-    for n in names:
-        cand = builds.en_carpeta(folder, n)
-        if cand is not None:
-            return cand
-    return exe_path
+    """Backward-compatible wrapper returning executable path from _build_windows_launch."""
+    cmd, _, _, _ = _build_windows_launch(exe_path, familia)
+    return Path(cmd[0])
 
 
 def elegir_juego():
@@ -808,27 +1029,26 @@ def abrir_juego():
         familia = entorno["FPVI_FAMILIA"]
         tecla = entorno["FPVI_TECLA"]
         _, extra_env = _stage_windows_mods(guion_juego, familia, tecla)
-        launch_exe = _pick_windows_launcher(guion_juego, familia)
+        launch_cmd, launch_cwd, launch_env, launch_msg = _build_windows_launch(guion_juego, familia)
         win_env = {
             **entorno,
             **extra_env,
+            **launch_env,
             "FPVI_RUNTIME_DIR": fp.runtime_dir(),
             "LARP_NO_MODS": "0",
             "LARP_SAFE_MODE": "0",
         }
         with open(registro, "wb") as salida:
             subprocess.Popen(
-                [str(launch_exe)],
-                cwd=launch_exe.parent,
+                launch_cmd,
+                cwd=launch_cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=salida,
                 stderr=subprocess.STDOUT,
                 env={**os.environ, **win_env},
                 creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
-        if familia == "vodka" and launch_exe.name.lower() == "vodka-launcher.exe":
-            return "Launcher de Vodka abierto: pulsa Jugar en él."
-        return "Juego abriéndose."
+        return launch_msg
 
     proceso = abrir_proceso([str(guion_juego)], registro, **entorno)
     try:

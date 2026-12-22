@@ -29,9 +29,41 @@ if not defined FPVI_PUENTE_ACTIVO (
   )
 )
 
-set "PY=python"
-where python >nul 2>&1
-if errorlevel 1 set "PY=py -3"
+set "PY="
+if exist "%~dp0python\python.exe" (
+  "%~dp0python\python.exe" -c "import sys" >nul 2>&1
+  if not errorlevel 1 set "PY="%~dp0python\python.exe""
+)
+if not defined PY if defined FPVI_PYTHON (
+  "%FPVI_PYTHON%" -c "import sys" >nul 2>&1
+  if not errorlevel 1 set "PY="%FPVI_PYTHON%""
+)
+if not defined PY (
+  py -3 -c "import sys" >nul 2>&1
+  if not errorlevel 1 set "PY=py -3"
+)
+if not defined PY if exist "%LOCALAPPDATA%\Python\bin\python.exe" (
+  "%LOCALAPPDATA%\Python\bin\python.exe" -c "import sys" >nul 2>&1
+  if not errorlevel 1 set "PY="%LOCALAPPDATA%\Python\bin\python.exe""
+)
+if not defined PY (
+  for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*" "%LOCALAPPDATA%\Python\pythoncore-3*" "%ProgramFiles%\Python3*") do (
+    if not defined PY if exist "%%~fD\python.exe" (
+      "%%~fD\python.exe" -c "import sys" >nul 2>&1
+      if not errorlevel 1 set "PY="%%~fD\python.exe""
+    )
+  )
+)
+if not defined PY (
+  python -c "import sys" >nul 2>&1
+  if not errorlevel 1 set "PY=python"
+)
+if not defined PY (
+  echo [FPVI] Python 3 was not found on this Windows PC ^(or only the Microsoft Store alias exists^).
+  echo Install Python 3 from https://www.python.org/downloads/ or place an embeddable runtime in "%~dp0python\".
+  if not defined FPVI_PUENTE_ACTIVO pause
+  exit /b 1
+)
 
 set "AUDIO_EXE=audio\build-win\fpvi_sonido.exe"
 if not exist "%AUDIO_EXE%" if exist "audio\fpvi_sonido.exe" set "AUDIO_EXE=audio\fpvi_sonido.exe"

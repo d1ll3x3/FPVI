@@ -51,8 +51,8 @@
 
 1. **Extract & open Hangar.** Unzip the release into its own folder and run `abrir-hangar.bat` (Windows) or `./abrir-hangar.sh` (Linux). Hangar Studio opens locally in your browser on `127.0.0.1:8765`.
 2. **Calibrate your radio.** Open the **Radio** tab, select `EdgeTX-Mode2` or a gamepad profile, verify live stick axes, endpoints, and arm switch, and save your calibration.
-3. **Install the plugin.** On Linux, run `./instalar.py instalar --raiz /path/to/game`. On Windows, copy `plugins/vodka/fpvi_vodka.asi`, `fpvi_host.asi`, and `fpvi_vodka.ini` into your game's plugin folder.
-4. **Launch & take off.** Start `volar-gta.bat` or `./volar-gta.sh`, enter single-player free roam, press **F7** (or your configured camera key) to enter FPV, and **F8** anytime to open Live Studio.
+3. **Install the plugin.** In Hangar Studio, select your **Vodka / larp / PengVIn** build and click **Launch** to stage plugins automatically — or on Windows, copy `plugins/vodka/fpvi_vodka.asi`, `fpvi_host.asi`, and `fpvi_vodka.ini` into the `mods\` folder beside `vodka.exe` (if using **VISE**, copy only `fpvi_vodka.asi` and `fpvi_vodka.ini` into VISE's `plugins\` folder). On Linux, run `./instalar.py instalar --raiz /path/to/game`.
+4. **Launch & take off.** Launch from Hangar Studio (or run `volar-gta.bat` / `./volar-gta.sh`), enter single-player free roam, press **F4** on Vodka/larp (**F7** on PengVIn) to enter FPV, and **F8** anytime to open Live Studio.
 
 ## Hangar Studio
 

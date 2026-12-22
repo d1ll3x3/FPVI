@@ -27,7 +27,7 @@ NOMBRE = "pengvin"
 MARCAS = (b"pengvin_mod_entry", b"mod.toml", b"title.mods")
 MSVC = "target/x86_64-pc-windows-msvc/release"
 MAX_CUSTOM_PATHS = 16
-DIR_KEYWORDS = ("larp", "pengvin", "vodka", "juegos", "games")
+DIR_KEYWORDS = ("larp", "pengvin", "vodka", "tequila", "juegos", "games")
 
 ASI = ("integrations/larp/build/fpvi_host.asi", "integrations/vodka/build/fpvi_vodka.asi")
 ASI_HOST_CANDIDATES = (
@@ -43,6 +43,7 @@ ASI_PLUGIN_CANDIDATES = (
 
 IGNORED_EXES = {
     "vodka-launcher.exe",
+    "tequila-launcher.exe",
     "larp-launcher.exe",
     "larplauncher.exe",
     "game_scarlett_master.exe",
@@ -189,10 +190,22 @@ def search_roots():
     home = Path.home()
     raw = [*env_search_roots(), *load_custom_paths()]
     if IS_WIN:
-        for var in ("LOCALAPPDATA", "USERPROFILE"):
+        for var in ("LOCALAPPDATA", "USERPROFILE", "ProgramFiles", "ProgramFiles(x86)"):
             v = os.environ.get(var, "").strip()
             if v:
                 raw.append(Path(v))
+        try:
+            import winreg
+            for key_path in (r"Software\VODKA", r"Software\Tequila"):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+                        inst, _ = winreg.QueryValueEx(k, "InstallDir")
+                        if isinstance(inst, str) and inst.strip():
+                            raw.append(Path(inst.strip()))
+                except OSError:
+                    pass
+        except ImportError:
+            pass
         raw.extend([
             home,
             home / "Downloads",
@@ -409,7 +422,29 @@ def carpetas(patron):
 
 def candidatas_vodka():
     seen_dirs = set()
-    for carpeta in [*carpetas("[Vv][Oo][Dd][Kk][Aa]*"), *load_custom_paths()]:
+    reg_dirs = []
+    if IS_WIN:
+        try:
+            import winreg
+            for key_path in (r"Software\VODKA", r"Software\Tequila"):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+                        inst, _ = winreg.QueryValueEx(k, "InstallDir")
+                        if isinstance(inst, str) and inst.strip():
+                            p = Path(inst.strip())
+                            if _is_dir(p):
+                                reg_dirs.append(p.resolve())
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+    cand_folders = [
+        *reg_dirs,
+        *carpetas("*[Vv][Oo][Dd][Kk][Aa]*"),
+        *carpetas("*[Tt][Ee][Qq][Uu][Ii][Ll][Aa]*"),
+        *load_custom_paths(),
+    ]
+    for carpeta in cand_folders:
         if carpeta in seen_dirs:
             continue
         seen_dirs.add(carpeta)
@@ -420,7 +455,7 @@ def candidatas_vodka():
                 if not p.is_file():
                     continue
                 low = p.name.lower()
-                if low.startswith("vodka") and low.endswith(".exe") and not _is_ignored_exe(low):
+                if (low.startswith("vodka") or low.startswith("tequila")) and low.endswith(".exe") and not _is_ignored_exe(low):
                     yield f"Vodka · {carpeta.name}/{p.name}", p
 
 
@@ -451,7 +486,7 @@ def candidatas_larp():
             continue
         # Vodka directories also drop a copy of larp.exe; skip them here.
         low_name = rc.name.lower()
-        if low_name.startswith(("vodka", NOMBRE)):
+        if low_name.startswith(("vodka", "tequila", NOMBRE)):
             continue
         seen_dirs.add(rc)
         nombre = f"XSEmu {rc.parent.name}" if rc.name == "app" else rc.name

@@ -12,6 +12,7 @@ import select
 import signal
 import struct
 import sys
+import threading
 import time
 
 IS_WIN = os.name == "nt"
@@ -733,8 +734,620 @@ class WinMMMando(_WinControllerBase):
         self._update_buttons(info.dwButtons)
 
 
+def _win_oem_joystick_name(vid, pid, fallback=""):
+    """Resolve real USB HID product name from Windows MediaProperties OEM registry."""
+    if not IS_WIN or not vid or not pid:
+        return fallback
+    try:
+        import winreg
+    except ImportError:
+        return fallback
+    key_rel = rf"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_{vid:04X}&PID_{pid:04X}"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, key_rel) as k:
+                val, _ = winreg.QueryValueEx(k, "OEMName")
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        except OSError:
+            continue
+    return fallback
+
+
+def _format_win_usb_name(base_name, vid, pid):
+    clean = (base_name or "").strip()
+    if vid and pid:
+        suffix = f"(Vendor: {vid:04x} Product: {pid:04x})"
+        if suffix.lower() not in clean.lower():
+            return f"{clean} {suffix}".strip()
+    return clean
+
+
+_DINPUT8_CACHE = None
+
+
+def _dinput8_classes():
+    global _DINPUT8_CACHE
+    if _DINPUT8_CACHE is not None:
+        return _DINPUT8_CACHE
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    def make_guid(d1, d2, d3, *b):
+        return GUID(d1, d2, d3, (ctypes.c_ubyte * 8)(*b))
+
+    class DIDEVICEINSTANCEW(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("guidInstance", GUID),
+            ("guidProduct", GUID),
+            ("dwDevType", wintypes.DWORD),
+            ("tszInstanceName", wintypes.WCHAR * 260),
+            ("tszProductName", wintypes.WCHAR * 260),
+            ("guidFFDriver", GUID),
+            ("wUsagePage", wintypes.WORD),
+            ("wUsage", wintypes.WORD),
+        ]
+
+    class DIDEVCAPS(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("dwDevType", wintypes.DWORD),
+            ("dwAxes", wintypes.DWORD),
+            ("dwButtons", wintypes.DWORD),
+            ("dwPOVs", wintypes.DWORD),
+            ("dwFFSamplePeriod", wintypes.DWORD),
+            ("dwFFMinTimeResolution", wintypes.DWORD),
+            ("dwFirmwareRevision", wintypes.DWORD),
+            ("dwHardwareRevision", wintypes.DWORD),
+            ("dwFFDriverVersion", wintypes.DWORD),
+        ]
+
+    class DIJOYSTATE(ctypes.Structure):
+        _fields_ = [
+            ("lX", ctypes.c_long),
+            ("lY", ctypes.c_long),
+            ("lZ", ctypes.c_long),
+            ("lRx", ctypes.c_long),
+            ("lRy", ctypes.c_long),
+            ("lRz", ctypes.c_long),
+            ("rglSlider", ctypes.c_long * 2),
+            ("rgdwPOV", wintypes.DWORD * 4),
+            ("rgbButtons", ctypes.c_ubyte * 32),
+        ]
+
+    class DIOBJECTDATAFORMAT(ctypes.Structure):
+        _fields_ = [
+            ("pguid", ctypes.POINTER(GUID)),
+            ("dwOfs", wintypes.DWORD),
+            ("dwType", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    class DIDATAFORMAT(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("dwObjSize", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("dwDataSize", wintypes.DWORD),
+            ("dwNumObjs", wintypes.DWORD),
+            ("rgodf", ctypes.POINTER(DIOBJECTDATAFORMAT)),
+        ]
+
+    class DIDEVICEOBJECTINSTANCEW(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("guidType", GUID),
+            ("dwOfs", wintypes.DWORD),
+            ("dwType", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("tszName", wintypes.WCHAR * 260),
+            ("dwFFMaxForce", wintypes.DWORD),
+            ("dwFFForceResolution", wintypes.DWORD),
+            ("wCollectionNumber", wintypes.WORD),
+            ("wUsagePage", wintypes.WORD),
+            ("wUsage", wintypes.WORD),
+            ("wDimension", wintypes.WORD),
+            ("wExponent", wintypes.WORD),
+            ("wReportId", wintypes.WORD),
+        ]
+
+    _DINPUT8_CACHE = (
+        GUID, make_guid, DIDEVICEINSTANCEW, DIDEVCAPS, DIJOYSTATE, DIOBJECTDATAFORMAT, DIDATAFORMAT,
+        DIDEVICEOBJECTINSTANCEW,
+    )
+    return _DINPUT8_CACHE
+
+
+def _dinput8_axis_slots(pdev):
+    """Return sorted real DIJOYSTATE axis slot indices (0=X,1=Y,2=Z,3=Rx,4=Ry,5=Rz,6=S0,7=S1)."""
+    from ctypes import wintypes
+
+    GUID, _, _, _, _, _, _, DIDEVICEOBJECTINSTANCEW = _dinput8_classes()
+    guid_to_slot = {
+        (0xA36D02E0, 0xC9F3, 0x11CF): 0,  # X
+        (0xA36D02E1, 0xC9F3, 0x11CF): 1,  # Y
+        (0xA36D02E2, 0xC9F3, 0x11CF): 2,  # Z
+        (0xA36D02F4, 0xC9F3, 0x11CF): 3,  # Rx
+        (0xA36D02F5, 0xC9F3, 0x11CF): 4,  # Ry
+        (0xA36D02E3, 0xC9F3, 0x11CF): 5,  # Rz
+    }
+    dv = ctypes.cast(ctypes.cast(pdev, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    ENUM_OBJ_CB = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.POINTER(DIDEVICEOBJECTINSTANCEW), ctypes.c_void_p)
+    EnumObjects = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ENUM_OBJ_CB, ctypes.c_void_p, wintypes.DWORD)(dv[4])
+    slots = []
+    slider_slot = 6
+
+    @ENUM_OBJ_CB
+    def _ocb(lpdoi, _):
+        nonlocal slider_slot
+        g = lpdoi.contents.guidType
+        key = (g.Data1, g.Data2, g.Data3)
+        if key in guid_to_slot:
+            s = guid_to_slot[key]
+            if s not in slots:
+                slots.append(s)
+        elif key == (0xA36D02E4, 0xC9F3, 0x11CF) and slider_slot <= 7:  # Slider0 / Slider1
+            slots.append(slider_slot)
+            slider_slot += 1
+        return 1
+
+    if EnumObjects(pdev, _ocb, None, 0x00000003) != 0:  # DIDFT_AXIS = 0x3
+        return []
+    return sorted(slots)
+
+
+def _dinput8_enumerate():
+    """Return [(inst, full_name, vid, pid, num_axes, num_buttons, axis_slots)] for attached DirectInput8 devices."""
+    if not IS_WIN or ctypes is None:
+        return []
+    from ctypes import wintypes
+
+    GUID, make_guid, DIDEVICEINSTANCEW, DIDEVCAPS, _, _, _, _ = _dinput8_classes()
+    iid = make_guid(0xBF798031, 0x483A, 0x4DA2, 0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00)
+    dinput8 = ctypes.WinDLL("dinput8")
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    dinput8.DirectInput8Create.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+    ]
+    dinput8.DirectInput8Create.restype = ctypes.c_long
+    pdi = ctypes.c_void_p()
+    if dinput8.DirectInput8Create(kernel32.GetModuleHandleW(None), 0x0800, ctypes.byref(iid), ctypes.byref(pdi), None) != 0 or not pdi.value:
+        return []
+    vtbl = ctypes.cast(ctypes.cast(pdi, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    ENUM_CB = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.POINTER(DIDEVICEINSTANCEW), ctypes.c_void_p)
+    EnumDevices = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.DWORD, ENUM_CB, ctypes.c_void_p, wintypes.DWORD)(vtbl[4])
+    CreateDevice = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)(vtbl[3])
+    ReleaseDI = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+
+    raw_list = []
+
+    @ENUM_CB
+    def _cb(lpddi, _):
+        raw_list.append(DIDEVICEINSTANCEW.from_buffer_copy(lpddi.contents))
+        return 1
+
+    try:
+        EnumDevices(pdi, 4, _cb, None, 1)  # DI8DEVCLASS_GAMECTRL=4, DIEDFL_ATTACHEDONLY=1
+        results = []
+        for inst in raw_list:
+            vid = inst.guidProduct.Data1 & 0xFFFF
+            pid = (inst.guidProduct.Data1 >> 16) & 0xFFFF
+            num_axes, num_btns = 8, 32
+            axis_slots = []
+            pdev = ctypes.c_void_p()
+            if CreateDevice(pdi, ctypes.byref(inst.guidInstance), ctypes.byref(pdev), None) == 0 and pdev.value:
+                dv = ctypes.cast(ctypes.cast(pdev, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+                # IDirectInputDevice8W: IUnknown(0..2), GetCapabilities(3), EnumObjects(4).
+                GetCap = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(DIDEVCAPS))(dv[3])
+                ReleaseDev = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(dv[2])
+                caps = DIDEVCAPS()
+                caps.dwSize = ctypes.sizeof(DIDEVCAPS)
+                if GetCap(pdev, ctypes.byref(caps)) == 0:
+                    if caps.dwAxes > 0:
+                        num_axes = max(1, min(8, int(caps.dwAxes)))
+                    if caps.dwButtons > 0:
+                        num_btns = max(1, min(32, int(caps.dwButtons)))
+                axis_slots = _dinput8_axis_slots(pdev)
+                if axis_slots:
+                    num_axes = len(axis_slots)
+                ReleaseDev(pdev)
+            if not axis_slots:
+                axis_slots = list(range(num_axes))
+            base_name = (inst.tszProductName or inst.tszInstanceName or "").strip()
+            base_name = _win_oem_joystick_name(vid, pid, base_name) or "USB Joystick"
+            full_name = _format_win_usb_name(base_name, vid, pid)
+            results.append((inst, full_name, vid, pid, num_axes, num_btns, axis_slots))
+        return results
+    finally:
+        ReleaseDI(pdi)
+
+
+class DirectInputMando(_WinControllerBase):
+    """Zero-dependency Windows DirectInput8 reader matching Chromium HID axis order (X,Y,Z,Rx,Ry,Rz,Slider0,Slider1)."""
+
+    def __init__(self, target_index):
+        from ctypes import wintypes
+
+        GUID, make_guid, _, _, DIJOYSTATE, DIOBJECTDATAFORMAT, DIDATAFORMAT, _ = _dinput8_classes()
+        entries = _dinput8_enumerate()
+        if target_index < 0 or target_index >= len(entries):
+            raise Fallo(f"DirectInput controller {target_index} unavailable")
+        inst, full_name, _, _, num_axes, num_btns, axis_slots = entries[target_index]
+        # Expose only real physical axes reported by DirectInput EnumObjects,
+        # compacted in standard DIJOYSTATE order (X,Y,Z,Rx,Ry,Rz,Slider0,Slider1)
+        # so missing axes (e.g. Rx/Ry on a 4-axis Switch Pro Controller) never emit -1.0.
+        self._axis_slots = list(axis_slots) if axis_slots else list(range(max(1, min(num_axes, 8))))
+        super().__init__(full_name, list(range(len(self._axis_slots))), max(16, num_btns))
+
+        iid = make_guid(0xBF798031, 0x483A, 0x4DA2, 0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00)
+        dinput8 = ctypes.WinDLL("dinput8")
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        dinput8.DirectInput8Create.argtypes = [
+            ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+        ]
+        dinput8.DirectInput8Create.restype = ctypes.c_long
+
+        self._pdi = ctypes.c_void_p()
+        if dinput8.DirectInput8Create(kernel32.GetModuleHandleW(None), 0x0800, ctypes.byref(iid), ctypes.byref(self._pdi), None) != 0:
+            raise Fallo("DirectInput8 initialization failed")
+        vtbl = ctypes.cast(ctypes.cast(self._pdi, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        CreateDevice = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)(vtbl[3])
+        self._release_di = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+
+        self._pdev = ctypes.c_void_p()
+        if CreateDevice(self._pdi, ctypes.byref(inst.guidInstance), ctypes.byref(self._pdev), None) != 0 or not self._pdev.value:
+            self._release_di(self._pdi)
+            self._pdi = ctypes.c_void_p()
+            raise Fallo(f"Cannot open controller {full_name}")
+
+        dv = ctypes.cast(ctypes.cast(self._pdev, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        SetDF = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(DIDATAFORMAT))(dv[11])
+        SetCoop = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD)(dv[13])
+        self._acquire = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(dv[7])
+        self._unacquire = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(dv[8])
+        self._get_state = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)(dv[9])
+        self._poll = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(dv[25])
+        self._release_dev = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(dv[2])
+        self._state_cls = DIJOYSTATE
+
+        guids = [
+            make_guid(0xA36D02E0, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # X
+            make_guid(0xA36D02E1, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Y
+            make_guid(0xA36D02E2, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Z
+            make_guid(0xA36D02F4, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Rx
+            make_guid(0xA36D02F5, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Ry
+            make_guid(0xA36D02E3, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Rz
+            make_guid(0xA36D02E4, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Slider0
+            make_guid(0xA36D02E4, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00),  # Slider1
+        ]
+        self._guids = guids
+        pov_guid = make_guid(0xA36D02F2, 0xC9F3, 0x11CF, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00)
+        self._pov_guid = pov_guid
+        objs = []
+        for i, g in enumerate(self._guids):
+            objs.append(DIOBJECTDATAFORMAT(ctypes.pointer(g), i * 4, 0x80FFFF03, 0))
+        for i in range(4):
+            objs.append(DIOBJECTDATAFORMAT(ctypes.pointer(self._pov_guid), 32 + i * 4, 0x80FFFF10, 0))
+        for i in range(32):
+            objs.append(DIOBJECTDATAFORMAT(None, 48 + i, 0x80FFFF0C, 0))
+        self._obj_arr = (DIOBJECTDATAFORMAT * len(objs))(*objs)
+        self._df = DIDATAFORMAT(
+            ctypes.sizeof(DIDATAFORMAT), ctypes.sizeof(DIOBJECTDATAFORMAT),
+            1, ctypes.sizeof(DIJOYSTATE), len(objs), self._obj_arr,
+        )
+        if SetDF(self._pdev, ctypes.byref(self._df)) != 0:
+            self.cerrar()
+            raise Fallo(f"Failed to set DirectInput data format for {full_name}")
+        SetCoop(self._pdev, None, 0x0000000A)  # DISCL_NONEXCLUSIVE | DISCL_BACKGROUND
+        self._acquire(self._pdev)
+
+    def cerrar(self):
+        if getattr(self, "_pdev", None) and self._pdev.value:
+            try:
+                self._unacquire(self._pdev)
+                self._release_dev(self._pdev)
+            except OSError:
+                pass
+            self._pdev = ctypes.c_void_p()
+        if getattr(self, "_pdi", None) and self._pdi.value:
+            try:
+                self._release_di(self._pdi)
+            except OSError:
+                pass
+            self._pdi = ctypes.c_void_p()
+
+    @staticmethod
+    def _norm_di(val):
+        return max(-1.0, min(1.0, (val / 65535.0) * 2.0 - 1.0))
+
+    def leer(self):
+        self._poll(self._pdev)
+        st = self._state_cls()
+        hr = self._get_state(self._pdev, ctypes.sizeof(st), ctypes.byref(st))
+        if hr != 0:
+            self._acquire(self._pdev)
+            self._poll(self._pdev)
+            hr = self._get_state(self._pdev, ctypes.sizeof(st), ctypes.byref(st))
+            if hr != 0:
+                raise Fallo("Controller disconnected")
+        raw_axes = (
+            st.lX, st.lY, st.lZ, st.lRx, st.lRy, st.lRz, st.rglSlider[0], st.rglSlider[1],
+        )
+        for i, slot in enumerate(self._axis_slots):
+            self.ejes[i] = self._norm_di(raw_axes[slot])
+        mask = 0
+        for idx in range(min(32, self.botones)):
+            if st.rgbButtons[idx] & 0x80:
+                mask |= (1 << idx)
+        self._update_buttons(mask)
+
+
+class SwitchProHidMando(_WinControllerBase):
+    """Direct raw-HID reader for Nintendo Switch Pro Controller (057e:2009) on Windows.
+
+    Chromium/WebView2 switches 057e:2009 into proprietary Nintendo Report 0x30
+    (12-bit packed sticks at bytes 6..11), which Windows dinput8.dll cannot parse.
+    Reading raw HID packets directly guarantees 1:1 axis parity with navigator.getGamepads():
+      axis 0 = LX (-1 left  .. +1 right)
+      axis 1 = LY (-1 up    .. +1 down)
+      axis 2 = RX (-1 left  .. +1 right)
+      axis 3 = RY (-1 up    .. +1 down)
+    Also handles simple HID Report 0x3F (16-bit LE sticks at bytes 4..11).
+    """
+
+    # Chromium nintendo_controller.cc fallback calibration constants.
+    _CAL_CENTER = 2048.0
+    _CAL_HALF_SPAN = 1500.0
+    _REPORT_FULL = frozenset({0x21, 0x30, 0x31, 0x32, 0x33})
+
+    def __init__(self, nombre, hid_path):
+        super().__init__(nombre, [0, 1, 2, 3], 18)
+        from ctypes import wintypes
+
+        self.hid_path = hid_path
+        self._lock = threading.Lock()
+        self._latest_axes = (0.0, 0.0, 0.0, 0.0)
+        self._latest_btns = 0
+        self._report_id = None
+        self._raw_sticks = None
+        self._error = None
+        self._stop = False
+        self._ready = threading.Event()
+        self._kernel32 = ctypes.WinDLL("kernel32")
+        self._kernel32.CreateFileW.restype = ctypes.c_void_p
+        self._kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+            wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        ]
+        self._kernel32.ReadFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+        ]
+        self._kernel32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self._kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        self._handle = self._kernel32.CreateFileW(
+            hid_path, 0x80000000, 3, None, 3, 0, None  # GENERIC_READ, SHARE_RW, OPEN_EXISTING
+        )
+        if not self._handle or self._handle == ctypes.c_void_p(-1).value:
+            self._handle = None
+            raise Fallo(f"Cannot open Switch Pro HID device {hid_path}")
+        self._thread = threading.Thread(target=self._reader_loop, name="fpvi-switch-hid", daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout=0.3)
+        self.ejes = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0}
+        self.leer()
+
+    @classmethod
+    def _norm_12bit(cls, raw, invert=False):
+        v = max(-1.0, min(1.0, (raw - cls._CAL_CENTER) / cls._CAL_HALF_SPAN))
+        return -v if invert else v
+
+    @staticmethod
+    def _norm_u16(raw):
+        return max(-1.0, min(1.0, (raw / 65535.0) * 2.0 - 1.0))
+
+    @classmethod
+    def _parse_report(cls, b):
+        if not b:
+            return None
+        rid = b[0]
+        if rid in cls._REPORT_FULL and len(b) >= 12:
+            lx = b[6] | ((b[7] & 0x0F) << 8)
+            ly = (b[7] >> 4) | (b[8] << 4)
+            rx = b[9] | ((b[10] & 0x0F) << 8)
+            ry = (b[10] >> 4) | (b[11] << 4)
+            # In Nintendo 0x30 reports, Y increases UP; negate to match Chromium (-1 up, +1 down).
+            axes = (
+                cls._norm_12bit(lx, invert=False),
+                cls._norm_12bit(ly, invert=True),
+                cls._norm_12bit(rx, invert=False),
+                cls._norm_12bit(ry, invert=True),
+            )
+            br, bs, bl = b[3], b[4], b[5]
+            mask = 0
+            for cond, idx in (
+                (br & 0x04, 0),   # B
+                (br & 0x08, 1),   # A
+                (br & 0x01, 2),   # Y
+                (br & 0x02, 3),   # X
+                (bl & 0x40, 4),   # L
+                (br & 0x40, 5),   # R
+                (bl & 0x80, 6),   # ZL
+                (br & 0x80, 7),   # ZR
+                (bs & 0x01, 8),   # Minus
+                (bs & 0x02, 9),   # Plus
+                (bs & 0x08, 10),  # LStick
+                (bs & 0x04, 11),  # RStick
+                (bl & 0x02, 12),  # DPad Up
+                (bl & 0x01, 13),  # DPad Down
+                (bl & 0x08, 14),  # DPad Left
+                (bl & 0x04, 15),  # DPad Right
+                (bs & 0x10, 16),  # Home
+                (bs & 0x20, 17),  # Capture
+            ):
+                if cond:
+                    mask |= 1 << idx
+            return rid, (lx, ly, rx, ry), axes, mask
+        if rid == 0x3F and len(b) >= 12:
+            lx, ly, rx, ry = struct.unpack_from("<HHHH", b, 4)
+            axes = (
+                cls._norm_u16(lx),
+                cls._norm_u16(ly),
+                cls._norm_u16(rx),
+                cls._norm_u16(ry),
+            )
+            b1, b2, hat = b[1], b[2], b[3]
+            mask = 0
+            for cond, idx in (
+                (b1 & 0x01, 0), (b1 & 0x02, 1), (b1 & 0x04, 2), (b1 & 0x08, 3),
+                (b1 & 0x10, 4), (b1 & 0x20, 5), (b1 & 0x40, 6), (b1 & 0x80, 7),
+                (b2 & 0x01, 8), (b2 & 0x02, 9), (b2 & 0x04, 10), (b2 & 0x08, 11),
+                (hat in (0, 1, 7), 12), (hat in (3, 4, 5), 13),
+                (hat in (5, 6, 7), 14), (hat in (1, 2, 3), 15),
+                (b2 & 0x10, 16), (b2 & 0x20, 17),
+            ):
+                if cond:
+                    mask |= 1 << idx
+            return rid, (lx, ly, rx, ry), axes, mask
+        return None
+
+    def _reader_loop(self):
+        from ctypes import wintypes
+
+        buf = (ctypes.c_ubyte * 64)()
+        got = wintypes.DWORD(0)
+        while not self._stop:
+            ok = self._kernel32.ReadFile(self._handle, buf, 64, ctypes.byref(got), None)
+            if not ok:
+                if not self._stop:
+                    with self._lock:
+                        self._error = "Controller disconnected"
+                    self._ready.set()
+                break
+            parsed = self._parse_report(bytes(buf[:got.value]))
+            if parsed is not None:
+                rid, raw_sticks, axes, mask = parsed
+                with self._lock:
+                    self._report_id = rid
+                    self._raw_sticks = raw_sticks
+                    self._latest_axes = axes
+                    self._latest_btns = mask
+                self._ready.set()
+
+    def leer(self):
+        with self._lock:
+            err = self._error
+            axes = self._latest_axes
+            mask = self._latest_btns
+        if err:
+            raise Fallo(err)
+        for i in range(4):
+            self.ejes[i] = axes[i]
+        self._update_buttons(mask)
+
+    def cerrar(self):
+        self._stop = True
+        h = getattr(self, "_handle", None)
+        if h:
+            self._handle = None
+            try:
+                self._kernel32.CancelIoEx(h, None)
+            except OSError:
+                pass
+            try:
+                self._kernel32.CloseHandle(h)
+            except OSError:
+                pass
+        th = getattr(self, "_thread", None)
+        if th is not None and th.is_alive():
+            th.join(timeout=0.3)
+
+
+def _find_hid_paths(target_vid, target_pid):
+    """Return Windows HID device interface paths matching (VID, PID)."""
+    if not IS_WIN or ctypes is None:
+        return []
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class SP_DEVICE_INTERFACE_DATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("InterfaceClassGuid", GUID),
+            ("Flags", wintypes.DWORD),
+            ("Reserved", ctypes.c_void_p),
+        ]
+
+    try:
+        hid = ctypes.WinDLL("hid")
+        setupapi = ctypes.WinDLL("setupapi")
+    except OSError:
+        return []
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiEnumDeviceInterfaces.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), wintypes.DWORD,
+        ctypes.POINTER(SP_DEVICE_INTERFACE_DATA),
+    ]
+    setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(SP_DEVICE_INTERFACE_DATA), ctypes.c_void_p,
+        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+    ]
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    hid.HidD_GetHidGuid.argtypes = [ctypes.POINTER(GUID)]
+
+    hid_guid = GUID()
+    hid.HidD_GetHidGuid(ctypes.byref(hid_guid))
+    dev_info = setupapi.SetupDiGetClassDevsW(ctypes.byref(hid_guid), None, None, 0x12)
+    if not dev_info or dev_info == ctypes.c_void_p(-1).value:
+        return []
+    needle = f"vid_{target_vid:04x}&pid_{target_pid:04x}"
+    paths = []
+    try:
+        idx = 0
+        while True:
+            did = SP_DEVICE_INTERFACE_DATA()
+            did.cbSize = ctypes.sizeof(SP_DEVICE_INTERFACE_DATA)
+            if not setupapi.SetupDiEnumDeviceInterfaces(dev_info, None, ctypes.byref(hid_guid), idx, ctypes.byref(did)):
+                break
+            idx += 1
+            req = wintypes.DWORD(0)
+            setupapi.SetupDiGetDeviceInterfaceDetailW(dev_info, ctypes.byref(did), None, 0, ctypes.byref(req), None)
+            if req.value < 8:
+                continue
+            buf = ctypes.create_string_buffer(req.value)
+            ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0] = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
+            if not setupapi.SetupDiGetDeviceInterfaceDetailW(dev_info, ctypes.byref(did), buf, req.value, None, None):
+                continue
+            p = ctypes.wstring_at(ctypes.addressof(buf) + 4)
+            if needle in p.lower():
+                paths.append(p)
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(dev_info)
+    return paths
+
+
 def windows_controllers():
-    """Enumerate Windows XInput and winmm controllers without external dependencies."""
+    """Enumerate attached Windows XInput, DirectInput8 (8-axis HID/EdgeTX), and winmm controllers."""
     if not IS_WIN or ctypes is None:
         return []
     found = []
@@ -748,23 +1361,48 @@ def windows_controllers():
                     found.append((f"xinput:{idx}", "GameSir T4 Kaleid", [0, 1, 2, 3, 4, 5]))
             except OSError:
                 break
+    dinput_ok = False
     try:
-        winmm = ctypes.WinDLL("winmm")
-        caps_cls, _ = _winmm_structs()
-        count = int(winmm.joyGetNumDevs())
-        for idx in range(min(count, 16)):
-            caps = caps_cls()
-            if winmm.joyGetDevCapsW(idx, ctypes.byref(caps), ctypes.sizeof(caps)) == 0:
-                name = caps.szPname or f"Joystick {idx}"
-                num_axes = max(1, min(6, int(caps.wNumAxes)))
-                found.append((f"winmm:{idx}", name, list(range(num_axes))))
+        di_entries = _dinput8_enumerate()
+        real_devs, virtual_devs = [], []
+        for idx, (_, full_name, vid, pid, num_axes, _, axis_slots) in enumerate(di_entries):
+            axis_count = len(axis_slots) if axis_slots else max(1, min(num_axes, 8))
+            item = (f"dinput:{idx}", full_name, list(range(axis_count)))
+            # Sort vJoy (1234:bead) and virtual drivers after physical USB radios/controllers.
+            if (vid, pid) == (0x1234, 0xBEAD) or "vjoy" in full_name.lower():
+                virtual_devs.append(item)
+            else:
+                real_devs.append(item)
+            dinput_ok = True
+        found.extend(real_devs)
+        found.extend(virtual_devs)
     except OSError:
         pass
+    if not dinput_ok:
+        try:
+            winmm = ctypes.WinDLL("winmm")
+            caps_cls, info_cls = _winmm_structs()
+            count = int(winmm.joyGetNumDevs())
+            for idx in range(min(count, 16)):
+                caps = caps_cls()
+                if winmm.joyGetDevCapsW(idx, ctypes.byref(caps), ctypes.sizeof(caps)) != 0:
+                    continue
+                info = info_cls()
+                info.dwSize = ctypes.sizeof(info)
+                info.dwFlags = WinMMMando.JOY_RETURNALL
+                if winmm.joyGetPosEx(idx, ctypes.byref(info)) != 0:
+                    continue
+                base = _win_oem_joystick_name(int(caps.wMid), int(caps.wPid), caps.szPname) or f"Joystick {idx}"
+                name = _format_win_usb_name(base, int(caps.wMid), int(caps.wPid))
+                num_axes = max(1, min(6, int(caps.wNumAxes)))
+                found.append((f"winmm:{idx}", name, list(range(num_axes))))
+        except OSError:
+            pass
     return found
 
 
 class Mando:
-    """Lector no bloqueante de eventos joydev (o XInput/winmm en Windows)."""
+    """Lector no bloqueante de eventos joydev (o XInput/DirectInput8/winmm en Windows)."""
 
     def __init__(self, fd, nombre="", codigos=(), botones=None):
         self.fd, self.nombre, self.codigos = fd, nombre, list(codigos)
@@ -783,14 +1421,34 @@ class Mando:
                 if xinput is None:
                     raise Fallo("XInput unavailable")
                 return XInputMando(int(ruta.split(":", 1)[1]), xinput)
+            if isinstance(ruta, str) and ruta.startswith("dinput:"):
+                idx = int(ruta.split(":", 1)[1])
+                entries = _dinput8_enumerate()
+                if 0 <= idx < len(entries):
+                    _, full_name, vid, pid, _, _, _ = entries[idx]
+                    if (vid, pid) == (0x057E, 0x2009):
+                        hid_paths = _find_hid_paths(0x057E, 0x2009)
+                        for hp in hid_paths:
+                            try:
+                                return SwitchProHidMando(full_name, hp)
+                            except Fallo:
+                                continue
+                return DirectInputMando(idx)
             if isinstance(ruta, str) and ruta.startswith("winmm:"):
                 idx = int(ruta.split(":", 1)[1])
                 winmm = ctypes.WinDLL("winmm")
-                caps_cls, _ = _winmm_structs()
+                caps_cls, info_cls = _winmm_structs()
                 caps = caps_cls()
                 if winmm.joyGetDevCapsW(idx, ctypes.byref(caps), ctypes.sizeof(caps)) != 0:
                     raise Fallo(f"Joystick {idx} unavailable")
-                return WinMMMando(idx, caps.szPname, caps, winmm)
+                info = info_cls()
+                info.dwSize = ctypes.sizeof(info)
+                info.dwFlags = WinMMMando.JOY_RETURNALL
+                if winmm.joyGetPosEx(idx, ctypes.byref(info)) != 0:
+                    raise Fallo(f"Joystick {idx} disconnected")
+                base = _win_oem_joystick_name(int(caps.wMid), int(caps.wPid), caps.szPname) or f"Joystick {idx}"
+                name = _format_win_usb_name(base, int(caps.wMid), int(caps.wPid))
+                return WinMMMando(idx, name, caps, winmm)
             raise Fallo(f"Unsupported Windows controller path: {ruta}")
         try:
             fd = os.open(ruta, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -884,8 +1542,8 @@ class Terminal:
         return hay
 
 
-def ajustar_ejes(mapa, ident, codigos, manual=None):
-    """Pasa los ejes del navegador a los de jsN.
+def ajustar_ejes(mapa, ident, codigos, manual=None, ruta=None):
+    """Pasa los ejes del navegador a los de jsN / DirectInput.
 
     Con «STANDARD GAMEPAD» Chromium reordena: 0-3 son X, Y, RX y RY, y los gatillos
     dejan de contar como ejes. En el resto de dispositivos la numeración coincide.
@@ -893,6 +1551,16 @@ def ajustar_ejes(mapa, ident, codigos, manual=None):
     if manual is None:
         if "STANDARD GAMEPAD" not in ident:
             return mapa
+        if isinstance(ruta, str) and ruta.startswith("dinput:"):
+            # DirectInputMando exposes real physical axes in Chromium HID order:
+            # 4-axis (e.g. Switch Pro Controller): [0=X(LX), 1=Y(LY), 2=Z(RX), 3=Rz(RY)]
+            # 6-axis (e.g. DS4/DualSense): [0=X(LX), 1=Y(LY), 2=Z(RX), 3=Rx(L2), 4=Ry(R2), 5=Rz(RY)]
+            if codigos == [0, 1, 2, 3]:
+                return [dict(m) for m in mapa]
+            if codigos == [0, 1, 2, 3, 4, 5]:
+                orden = (0, 1, 2, 5)
+                return [{**m, "axis": orden[m["axis"]]} if 0 <= m["axis"] < 4 else dict(m) for m in mapa]
+            return [dict(m) for m in mapa]
         try:
             orden = [codigos.index(c) for c in (0, 1, 3, 4)]  # ABS_X, Y, RX, RY
             manual = [orden[m["axis"]] for m in mapa]
@@ -1761,7 +2429,7 @@ def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cer
             )
             js_path = picked
         mando = abrir(js_path)
-        mapa = ajustar_ejes(mapa, ident, mando.codigos, a.axes)
+        mapa = ajustar_ejes(mapa, ident, mando.codigos, a.axes, ruta=js_path)
         for boton in (a.reset_button, a.right_button, a.arm_button):
             if None not in (boton, mando.botones) and boton >= mando.botones:
                 raise Fallo(f"El mando no tiene el botón {boton}: "
