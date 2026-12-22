@@ -4,12 +4,13 @@
 
 <p align="center">
   <strong>Vuelo FPV acro a 400 Hz. OSD Betaflight en GPU. Hangar 3D integrado.</strong><br>
-  Simulador de cuadricóptero en primera persona para <strong>PengVIn</strong>, <strong>Vodka</strong> y <strong>larp</strong> en Linux y Windows.
+  Simulador de cuadricóptero en primera persona para <strong>PengVIn</strong>, <strong>Vodka</strong>, <strong>Tequila</strong> y <strong>larp</strong> en Linux y Windows.
 </p>
 
 <p align="center">
-  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
+  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
   <a href="https://youtu.be/H74Q8VbQqcU"><img alt="Ver tráiler en YouTube" src="https://img.shields.io/badge/%E2%96%B6%20tr%C3%A1iler-YouTube-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
+  <a href="https://www.reddit.com/r/FPVI/"><img alt="Comunidad r/FPVI en Reddit" src="https://img.shields.io/badge/comunidad-r%2FFPVI-FF895B?style=flat-square&amp;labelColor=0B0B14"></a>
   <img alt="Physics 400 Hz 6-DOF" src="https://img.shields.io/badge/physics-400%20Hz%206--DOF-32E5FF?style=flat-square&amp;labelColor=0B0B14">
   <img alt="Game build 1.0.2.1" src="https://img.shields.io/badge/build-1.0.2.1-32E5FF?style=flat-square&amp;labelColor=0B0B14">
   <img alt="Radio EdgeTX / USB HID" src="https://img.shields.io/badge/radio-EdgeTX%20%2F%20USB%20HID-9955FF?style=flat-square&amp;labelColor=0B0B14">
@@ -21,6 +22,7 @@
   <a href="#trailer-oficial"><strong>▶ Tráiler</strong></a> ·
   <a href="#primer-vuelo">Primer vuelo</a> ·
   <a href="#hangar-studio">Hangar Studio</a> ·
+  <a href="https://www.reddit.com/r/FPVI/"><strong>r/FPVI (Reddit)</strong></a> ·
   <a href="https://github.com/d1ll3x3/FPVI/releases">Versiones</a> ·
   <a href="https://github.com/d1ll3x3/FPVI/issues/new/choose">Informar de un fallo</a>
 </p>
@@ -33,16 +35,17 @@
   <sub><a href="https://youtu.be/H74Q8VbQqcU"><strong>▶ Ver el tráiler oficial de FPVI en YouTube</strong></a></sub>
 </p>
 
-## Vuela en la v1.0.0
+## Vuela en la v1.1.0
 
-> **v1.0.0** · Física 6-DOF limpia (*clean-room*) a 400 Hz, anillo de poses SHM v4 sin bloqueos con reloj PLL de 5 ms, OSD Betaflight de una sola llamada en GPU, Live Studio con `F8`, Hangar 3D, asistente Pro Radio y audio sintetizado a 48 kHz. Sin ficheros de datos externos obligatorios.
+> **v1.1.0** · Física 6-DOF limpia (*clean-room*) a 400 Hz con catálogo integrado de 104 drones / 65 piezas, anillo de poses SHM v4 sin bloqueos con reloj PLL de 5 ms, OSD Betaflight de una sola llamada en GPU, Live Studio con `F8`, Hangar 3D, app nativa de Windows `fpvi.exe` + Python 3.12.9 portátil, mandos universales, autodetección de navegador en Linux, asistente Pro Radio y audio sintetizado a 48 kHz. Sin ficheros de datos externos obligatorios.
 
-| Plataforma | Descarga · v1.0.0 | Abrir tras extraer |
+| Plataforma | Descarga · v1.1.0 | Abrir tras extraer |
 | :--- | :--- | :--- |
-| **Windows** · x64 | [ZIP de Windows](https://github.com/d1ll3x3/FPVI/releases/download/v1.0.0/FPVI-v1.0.0-windows-x64.zip) | `abrir-hangar.bat` · `volar-gta.bat` |
-| **Linux** · x64 | [tar.gz de Linux](https://github.com/d1ll3x3/FPVI/releases/download/v1.0.0/FPVI-v1.0.0-linux-x64.tar.gz) | `./abrir-hangar.sh` · `./volar-gta.sh` |
+| **Windows** · x64 | [ZIP de Windows](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-windows-x64.zip) | `fpvi.exe` · `abrir-hangar.bat` |
+| **Linux** · x64 | [tar.gz de Linux](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-linux-x64.tar.gz) | `./abrir-hangar.sh` · `./volar-gta.sh` |
+| **Universal** · x64 | [ZIP Universal](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-universal-x64.zip) | `fpvi.exe` · `./abrir-hangar.sh` |
 
-[Notas de la versión](https://github.com/d1ll3x3/FPVI/releases/tag/v1.0.0) · [Sumas SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v1.0.0/SHA256SUMS.txt)
+[Notas de la versión](https://github.com/d1ll3x3/FPVI/releases/tag/v1.1.0) · [Sumas SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/SHA256SUMS.txt)
 
 > [!IMPORTANT]
 > Requiere **PengVIn** (`unstable`, mod ABI 1.4) en Linux nativo, o **Vodka / larp** (build `1.0.2.1`) en Windows o Linux con Wine/Proton. Conecta emisoras **EdgeTX / OpenTX** en modo **USB Joystick (HID)** con zona muerta de gas al `0%`. Pensado para **modo libre para un jugador**. **No incluye archivos del juego.**
@@ -145,4 +148,5 @@ Mod nativo de Linux para **PengVIn** (`libfpvi_camera.so`), plugins ASI para **V
 <img align="left" src="docs/brand/logo.svg" width="54" alt="Emblema de FPVI">
 
 **Proyecto independiente de la comunidad** · [Licencia](LICENSE) · [Avisos de terceros](NOTICE.md)<br>
+Comparte clips de vuelo, ajustes, montajes, dudas y comentarios en **[r/FPVI](https://www.reddit.com/r/FPVI/)**.<br>
 No incluye archivos del juego. Este proyecto no está afiliado al desarrollador ni al editor del juego.
