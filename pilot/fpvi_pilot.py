@@ -63,7 +63,7 @@ GAS_BAJO = 0.06              # mismo umbral que la UI
 ASENTAMIENTO = 0.5           # s de lectura antes de comprobar el gas
 PULSACION = 1.5              # s que hay que mantener el botón de reinicio
 PULSACION_ENDEREZAR = 0.6    # s para el botón de enderezar
-GAS_MANTENIDO = 0.4          # s de gas en reposo que piden --wait-low y --gate-world
+GAS_MANTENIDO = 0.2          # s de gas en reposo que piden --wait-low y --gate-world
 NEUTRO_3D = 0.05             # semiancho del centro del gas en 3D, el del puente
 RATE, TRES_D = 0, 3          # modos de POST /mode
 VIGILANCIA = 1.0             # s entre consultas de /status mientras no hay entorno
@@ -1714,12 +1714,13 @@ class Puerta:
             cam = datos.get("camera_flying")
             raw_world = datos.get("world")
             # None indicates transient seqlock contention; preserve prior mundo state.
-            if raw_world is True:
+            ready = (raw_world is True) or (cam is True)
+            if ready:
                 if not self.mundo:
                     aviso(f"Juego conectado: mantén el gas {self.reposo.donde} "
                           f"{GAS_MANTENIDO:g} s para armar.")
                 self.mundo = True
-            elif raw_world is False and not self.abierta:
+            elif raw_world is False and cam is not True and not self.abierta:
                 if self.mundo:
                     aviso("Desarmado: sin entorno del juego. Esperando a que vuelva.")
                 self.mundo = False
@@ -2026,6 +2027,8 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
     pending_cmd = NADA
     pending_until = 0.0
     pending_pose_seq = 0
+    last_stick_move = time.monotonic()
+    prev_rc = None
     if aux_ctrl is not None:
         aux_ctrl.sync_initial(mando)
         arm_b = aux_ctrl.bindings.get("arm")
@@ -2121,6 +2124,9 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
                 aviso("AUX: cycle OSD profile.")
 
             now_m = time.monotonic()
+            if prev_rc is None or any(abs(a - b) > 1e-4 for a, b in zip(rc, prev_rc)):
+                last_stick_move = now_m
+                prev_rc = list(rc)
             if orden != NADA:
                 pending_cmd = orden
                 pending_until = now_m + 0.020
@@ -2132,10 +2138,15 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
             out_rc = rc if armado else [0.0, 0.0, 0.0, reposo.neutro]
             shm.write(out_rc, armado, pending_cmd, waiting, active=True)
             primero = False
+            active_flight = (
+                armado or (puerta is None) or shm.camera_flying() or (pending_cmd != NADA)
+            )
+            recent_stick = (now_m - last_stick_move) < 0.5
+            period_ms = SHM_PERIODO_MS if (active_flight or recent_stick) else 25
             if poller is not None:
-                poller.poll(SHM_PERIODO_MS)
+                poller.poll(period_ms)
             else:
-                time.sleep(SHM_PERIODO_MS / 1000.0)
+                time.sleep(period_ms / 1000.0)
         return True
     finally:
         shm.close()

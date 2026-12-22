@@ -1261,6 +1261,21 @@ class ShmRcV3(ConServidor):
             self.assertTrue(p.toggle_manual_arm())
             self.assertTrue(p.pasa(0.0))
 
+        # Round 21: Puerta(latch_armed=True) arms smoothly when camera_flying=True even if
+        # world flickers False due to contact lag, and still auto-disarms after CAM_OFF_DISARM_S.
+        with mock.patch.object(fp, "GAS_MANTENIDO", 0.02):
+            p = fp.Puerta(fp.Reposo(fp.RATE), latch_armed=True)
+            p.respuesta({"world": False, "camera_flying": True})
+            self.assertFalse(p.pasa(0.0))
+            time.sleep(0.015)
+            p.respuesta({"world": False, "camera_flying": True})
+            time.sleep(0.015)
+            self.assertTrue(p.pasa(0.0))
+            p.respuesta({"world": False, "camera_flying": False})
+            time.sleep(fp.CAM_OFF_DISARM_S + 0.03)
+            p.respuesta({"world": False, "camera_flying": False})
+            self.assertFalse(p.pasa(0.0))
+
     def test_v4_arm_button_sends_command_7(self):
         import mmap, struct
         with tempfile.TemporaryDirectory() as tmp:

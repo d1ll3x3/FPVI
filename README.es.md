@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
+  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v1.2.0"><img alt="Release v1.2.0" src="https://img.shields.io/badge/release-v1.2.0-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
   <a href="https://youtu.be/H74Q8VbQqcU"><img alt="Ver tráiler en YouTube" src="https://img.shields.io/badge/%E2%96%B6%20tr%C3%A1iler-YouTube-FF328F?style=flat-square&amp;labelColor=0B0B14"></a>
   <a href="https://www.reddit.com/r/FPVI/"><img alt="Comunidad r/FPVI en Reddit" src="https://img.shields.io/badge/comunidad-r%2FFPVI-FF895B?style=flat-square&amp;labelColor=0B0B14"></a>
   <img alt="Physics 400 Hz 6-DOF" src="https://img.shields.io/badge/physics-400%20Hz%206--DOF-32E5FF?style=flat-square&amp;labelColor=0B0B14">
@@ -35,17 +35,19 @@
   <sub><a href="https://youtu.be/H74Q8VbQqcU"><strong>▶ Ver el tráiler oficial de FPVI en YouTube</strong></a></sub>
 </p>
 
-## Vuela en la v1.1.0
+## Vuela en la v1.2.0
 
-> **v1.1.0** · Física 6-DOF limpia (*clean-room*) a 400 Hz con catálogo integrado de 104 drones / 65 piezas, anillo de poses SHM v4 sin bloqueos con reloj PLL de 5 ms, OSD Betaflight de una sola llamada en GPU, Live Studio con `F8`, Hangar 3D, app nativa de Windows `fpvi.exe` + Python 3.12.9 portátil, mandos universales, autodetección de navegador en Linux, asistente Pro Radio y audio sintetizado a 48 kHz. Sin ficheros de datos externos obligatorios.
+> **Novedades de la v1.2.0** · Vuela las **carreras de drones** del propio juego con la física de FPVI, cámara más fluida en PengVIn (se mueve en todos los frames del juego), carga del mapa que sigue siempre al dron en Vodka / larp y drones que pueden rotar al rozar una superficie.
+>
+> Física 6-DOF limpia (*clean-room*) a 400 Hz con catálogo integrado de 104 drones / 65 piezas, anillo de poses SHM v4 sin bloqueos con reloj PLL de 5 ms, OSD Betaflight de una sola llamada en GPU, Live Studio con `F8`, Hangar 3D, app nativa de Windows `fpvi.exe` + Python 3.12.9 portátil, mandos universales, autodetección de navegador en Linux, asistente Pro Radio y audio sintetizado a 48 kHz. Sin ficheros de datos externos obligatorios.
 
-| Plataforma | Descarga · v1.1.0 | Abrir tras extraer |
+| Plataforma | Descarga · v1.2.0 | Abrir tras extraer |
 | :--- | :--- | :--- |
-| **Windows** · x64 | [ZIP de Windows](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-windows-x64.zip) | `fpvi.exe` · `abrir-hangar.bat` |
-| **Linux** · x64 | [tar.gz de Linux](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-linux-x64.tar.gz) | `./abrir-hangar.sh` · `./volar-gta.sh` |
-| **Universal** · x64 | [ZIP Universal](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/FPVI-v1.1.0-universal-x64.zip) | `fpvi.exe` · `./abrir-hangar.sh` |
+| **Windows** · x64 | [ZIP de Windows](https://github.com/d1ll3x3/FPVI/releases/download/v1.2.0/FPVI-v1.2.0-windows-x64.zip) | `fpvi.exe` · `abrir-hangar.bat` |
+| **Linux** · x64 | [tar.gz de Linux](https://github.com/d1ll3x3/FPVI/releases/download/v1.2.0/FPVI-v1.2.0-linux-x64.tar.gz) | `./abrir-hangar.sh` · `./volar-gta.sh` |
+| **Universal** · x64 | [ZIP Universal](https://github.com/d1ll3x3/FPVI/releases/download/v1.2.0/FPVI-v1.2.0-universal-x64.zip) | `fpvi.exe` · `./abrir-hangar.sh` |
 
-[Notas de la versión](https://github.com/d1ll3x3/FPVI/releases/tag/v1.1.0) · [Sumas SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v1.1.0/SHA256SUMS.txt)
+[Notas de la versión](https://github.com/d1ll3x3/FPVI/releases/tag/v1.2.0) · [Sumas SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v1.2.0/SHA256SUMS.txt)
 
 > [!IMPORTANT]
 > Requiere **PengVIn** (`unstable`, mod ABI 1.4) en Linux nativo, o **Vodka / larp** (build `1.0.2.1`) en Windows o Linux con Wine/Proton. Conecta emisoras **EdgeTX / OpenTX** en modo **USB Joystick (HID)** con zona muerta de gas al `0%`. Pensado para **modo libre para un jugador**. **No incluye archivos del juego.**
@@ -57,7 +59,13 @@
 3. **Instala el plugin.** En Hangar Studio, selecciona tu build de **Vodka / larp / PengVIn** y pulsa **Lanzar** para instalar el plugin automáticamente — o a mano en Windows, copia `plugins/vodka/fpvi_vodka.asi`, `fpvi_host.asi` y `fpvi_vodka.ini` en la carpeta `mods\` junto a `vodka.exe` (si usas **VISE**, copia solo `fpvi_vodka.asi` y `fpvi_vodka.ini` en la carpeta `plugins\` de VISE). En Linux, ejecuta `./instalar.py instalar --raiz /ruta/al/juego`.
 4. **Lanza y despega.** Lanza desde Hangar Studio (o ejecuta `volar-gta.bat` / `./volar-gta.sh`), entra en modo libre, pulsa **F4** en Vodka/larp (**F7** en PengVIn) para activar la cámara FPV y **F8** en cualquier momento para abrir Live Studio.
 
-## Hangar Studio
+## Carreras de Drones en el Juego y Hangar Studio
+
+<p align="center">
+  <img src="docs/screenshots/drone-race.png" width="98%" alt="Carrera de drones del juego base volada con FPVI y OSD GPU estilo Betaflight">
+  <br>
+  <sub>Carrera de drones del juego base volada de forma nativa con físicas FPVI a 400 Hz y el OSD GPU estilo Betaflight</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/drone3d.png" width="48%" alt="Vista previa 3D en el Hangar">
@@ -87,7 +95,7 @@
 <td width="50%">
 
 **Física 6-DOF a 400 Hz y Anillo de Poses**
-Dinámica rígida *clean-room*, rotores de elemento de pala + cantidad de movimiento, efecto suelo, *propwash* (VRS), caída de tensión de batería y anillo `fpvi.shm` v4 *seqlock* con reloj PLL de 5 ms.
+Dinámica rígida *clean-room*, rotores de elemento de pala + cantidad de movimiento, efecto suelo, *propwash* (VRS), caída de tensión de batería y anillo `fpvi.shm` v4 *seqlock*. La cámara sigue la trayectoria simulada en tiempo real, unos 6 ms por detrás.
 
 **Betaflight 4.2 y 5 Modelos de Rates**
 Ajusta PID, Dmin, feed-forward y Dynamic Damping en curvas **Classic (Betaflight)**, **Actual**, **Quick**, **KISS** y **Race**, además de modos **Rate**, **Angle**, **Horizon** y **3D**.
