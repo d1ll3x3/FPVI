@@ -536,12 +536,22 @@ vise_status_t VISE_CALL h_unregister_key(void*, vise_handle_t h)
     return VISE_OK;
 }
 
-// El OSD en ventana superpuesta no queda dentro del juego (Hyprland la pone en mosaico y lo
-// transparente sale negro bajo Xwayland): solo se ofrece con FPVI_OSD_WINDOW=1, para pruebas.
+bool is_wine_host() noexcept
+{
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+
+// Enable the layered OSD window by default on native Windows. On Wine (where
+// transparent layered windows can tile or turn black under Xwayland), keep it
+// opt-in unless FPVI_OSD_WINDOW explicitly overrides it.
 bool osd_window_enabled()
 {
     wchar_t v[8] = {};
-    return GetEnvironmentVariableW(L"FPVI_OSD_WINDOW", v, 8) && v[0] == L'1';
+    if (GetEnvironmentVariableW(L"FPVI_OSD_WINDOW", v, 8) > 0 && v[0] != L'\0') {
+        return v[0] != L'0';
+    }
+    return !is_wine_host();
 }
 
 vise_status_t VISE_CALL h_query_capability(void*, vise_str_view_t name, std::int32_t* out)
@@ -970,6 +980,11 @@ DWORD WINAPI overlay_thread(void*)
 {
     Overlay overlay;
     while (!g_dead) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
         std::vector<HudCb> cbs;
         {
             std::lock_guard lock(g_hud_mutex);
@@ -1004,6 +1019,10 @@ DWORD WINAPI overlay_thread(void*)
             host_log("anfitrion: OSD visible (%dx%d)", W, H);
         }
         Sleep(16);
+    }
+    if (overlay.window) {
+        DestroyWindow(overlay.window);
+        overlay.window = nullptr;
     }
     return 0;
 }

@@ -571,6 +571,8 @@ def _load_xinput():
 
 
 def _xinput_structs():
+    import ctypes
+
     class XINPUT_GAMEPAD(ctypes.Structure):
         _fields_ = [
             ("wButtons", ctypes.c_ushort),
@@ -594,26 +596,52 @@ def _xinput_structs():
 class XInputMando(_WinControllerBase):
     """Zero-dependency Windows XInput reader via ctypes."""
 
-    # Map XInput bitmask to standard gamepad button indices.
+    # Map XInput wButtons bits to Linux joydev button indices.
+    _BUTTON_MAP = (
+        (12, 0),   # A
+        (13, 1),   # B
+        (14, 2),   # X
+        (15, 3),   # Y
+        (8, 4),    # LB
+        (9, 5),    # RB
+        (5, 6),    # Back
+        (4, 7),    # Start
+        (10, 8),   # Guide
+        (6, 9),    # LThumb / L3
+        (7, 10),   # RThumb / R3
+        (0, 11),   # DUp
+        (1, 12),   # DDown
+        (2, 13),   # DLeft
+        (3, 14),   # DRight
+    )
+
     def __init__(self, index, dll):
-        super().__init__("GameSir T4 Kaleid", [0, 1, 3, 4, 2, 5], 16)
+        # Match Linux joydev axis order: [ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ].
+        super().__init__("GameSir T4 Kaleid", [0, 1, 2, 3, 4, 5], 16)
         self.index = index
         self._dll = dll
         self._state_cls = _xinput_structs()
 
     def leer(self):
+        import ctypes
+
         st = self._state_cls()
         res = self._dll.XInputGetState(self.index, ctypes.byref(st))
         if res != 0:
             raise Fallo("Controller disconnected")
         gp = st.Gamepad
-        self.ejes[0] = max(-1.0, gp.sThumbLX / 32767.0)
-        self.ejes[1] = max(-1.0, -gp.sThumbLY / 32767.0)
-        self.ejes[2] = max(-1.0, gp.sThumbRX / 32767.0)
-        self.ejes[3] = max(-1.0, -gp.sThumbRY / 32767.0)
-        self.ejes[4] = (gp.bLeftTrigger / 255.0) * 2.0 - 1.0
-        self.ejes[5] = (gp.bRightTrigger / 255.0) * 2.0 - 1.0
-        self._update_buttons(gp.wButtons)
+        self.ejes[0] = max(-1.0, min(1.0, gp.sThumbLX / 32767.0))       # Yaw / LX
+        self.ejes[1] = max(-1.0, min(1.0, -gp.sThumbLY / 32767.0))      # Throttle / LY (+1 down, -1 up)
+        self.ejes[2] = (gp.bLeftTrigger / 255.0) * 2.0 - 1.0            # LT
+        self.ejes[3] = max(-1.0, min(1.0, gp.sThumbRX / 32767.0))       # Roll / RX
+        self.ejes[4] = max(-1.0, min(1.0, -gp.sThumbRY / 32767.0))      # Pitch / RY (+1 down, -1 up)
+        self.ejes[5] = (gp.bRightTrigger / 255.0) * 2.0 - 1.0           # RT
+        raw = gp.wButtons
+        mapped = 0
+        for src_bit, dst_idx in self._BUTTON_MAP:
+            if raw & (1 << src_bit):
+                mapped |= 1 << dst_idx
+        self._update_buttons(mapped)
 
 
 def _winmm_structs():
@@ -717,7 +745,7 @@ def windows_controllers():
             st = st_cls()
             try:
                 if xinput.XInputGetState(idx, ctypes.byref(st)) == 0:
-                    found.append((f"xinput:{idx}", "GameSir T4 Kaleid", [0, 1, 3, 4, 2, 5]))
+                    found.append((f"xinput:{idx}", "GameSir T4 Kaleid", [0, 1, 2, 3, 4, 5]))
             except OSError:
                 break
     try:
@@ -1720,13 +1748,25 @@ def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cer
     try:
         perfil = cargar_perfil(a.profile)
         ident, mapa = elegir_dispositivo(perfil, a.device)
-        mando = abrir(a.js)
+        js_path = a.js
+        if IS_WIN and js_path == "/dev/input/js0":
+            found = windows_controllers()
+            if not found:
+                raise Fallo("No controller detected on Windows")
+            id_low = ident.lower()
+            picked = next(
+                (ruta for ruta, nombre, _ in found
+                 if nombre and (nombre.lower() in id_low or id_low in nombre.lower())),
+                found[0][0],
+            )
+            js_path = picked
+        mando = abrir(js_path)
         mapa = ajustar_ejes(mapa, ident, mando.codigos, a.axes)
         for boton in (a.reset_button, a.right_button, a.arm_button):
             if None not in (boton, mando.botones) and boton >= mando.botones:
                 raise Fallo(f"El mando no tiene el botón {boton}: "
                             f"tiene {mando.botones}, numerados desde 0")
-        aviso(f"{a.js}: {mando.nombre or 'sin nombre'}\nPerfil: {ident}\nEjes jsN: "
+        aviso(f"{js_path}: {mando.nombre or 'sin nombre'}\nPerfil: {ident}\nEjes jsN: "
               + ", ".join(f"{n}={m['axis']}" for n, m in zip(CANALES, mapa)))
         if cerrojo:
             fd_cerrojo = tomar_cerrojo(cerrojo)

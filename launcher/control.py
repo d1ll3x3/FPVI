@@ -89,20 +89,90 @@ def _win_pid_file():
     return RAIZ / "build/launcher-pilot.pid"
 
 
+def _win_audio_pid_file():
+    return RAIZ / "build/launcher-audio.pid"
+
+
+def _find_win_audio_exe():
+    for rel in ("audio/build-win/fpvi_sonido.exe", "audio/fpvi_sonido.exe"):
+        p = RAIZ / rel
+        if p.is_file():
+            return p
+    return None
+
+
+def _win_audio_enabled(perfil_path):
+    try:
+        data = json.loads(Path(perfil_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    audio = data.get("audio")
+    if isinstance(audio, dict):
+        return bool(audio.get("enabled", True))
+    return True
+
+
+def _stop_win_audio():
+    pf = _win_audio_pid_file()
+    try:
+        pid = int(pf.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return
+    if _win_pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    try:
+        pf.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _win_orphan_pilots():
+    try:
+        out = subprocess.check_output(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { $_.Name -like 'python*.exe' -and $_.CommandLine -like '*fpvi_pilot.py*' } | "
+                "ForEach-Object { $_.ProcessId }",
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids = []
+    for line in out.splitlines():
+        s = line.strip()
+        if s.isdigit():
+            pid = int(s)
+            if pid != os.getpid():
+                pids.append(pid)
+    return pids
+
+
 def pilotos():
     if IS_WIN:
         pf = _win_pid_file()
+        pid = None
         try:
             pid = int(pf.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
-            return []
-        if _win_pid_alive(pid):
+            pid = None
+        if pid is not None and _win_pid_alive(pid):
             return [pid]
-        try:
-            pf.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return []
+        if pid is not None:
+            try:
+                pf.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return _win_orphan_pilots()
     return [p for p in procesos() if guion(p, "python") == RAIZ / "pilot/fpvi_pilot.py"]
 
 
@@ -200,6 +270,7 @@ def detener():
         vivos = pilotos()
         if not vivos and not lanzadores():
             if IS_WIN:
+                _stop_win_audio()
                 try:
                     _win_pid_file().unlink(missing_ok=True)
                 except OSError:
@@ -318,26 +389,36 @@ def _ident_matches(ident, nombre, ruta_js):
     """Match a Chromium Gamepad.id against a joydev/OS controller name across platforms."""
     if not ident or not nombre:
         return 0
+    normal_score = 0
     if ident == nombre:
-        return 4
-    if ident.startswith(nombre + " (") or nombre.startswith(ident + " ("):
-        return 3
-    vid_pid_id = _usb_vid_pid_from_id(ident)
-    if vid_pid_id is not None:
-        vid_pid_sys = _usb_vid_pid_from_sysfs(ruta_js)
-        if vid_pid_sys is not None and vid_pid_id == vid_pid_sys:
-            return 3
+        normal_score = 4
+    elif ident.startswith(nombre + " (") or nombre.startswith(ident + " ("):
+        normal_score = 3
+    else:
+        vid_pid_id = _usb_vid_pid_from_id(ident)
+        if vid_pid_id is not None:
+            vid_pid_sys = _usb_vid_pid_from_sysfs(ruta_js)
+            if vid_pid_sys is not None and vid_pid_id == vid_pid_sys:
+                normal_score = 3
     id_low = ident.lower()
     nm_low = nombre.lower()
-    if len(nm_low) >= 4 and nm_low in id_low:
-        return 2
-    if len(id_low) >= 4 and id_low in nm_low:
-        return 2
-    id_toks = {t for t in re.findall(r"[a-z0-9]+", id_low) if t not in _GENERIC_TOKENS and len(t) >= 4}
-    nm_toks = {t for t in re.findall(r"[a-z0-9]+", nm_low) if t not in _GENERIC_TOKENS and len(t) >= 4}
-    if id_toks and nm_toks and (id_toks & nm_toks):
-        return 1
-    return 0
+    if normal_score == 0:
+        if len(nm_low) >= 4 and nm_low in id_low:
+            normal_score = 2
+        elif len(id_low) >= 4 and id_low in nm_low:
+            normal_score = 2
+        else:
+            id_toks = {t for t in re.findall(r"[a-z0-9]+", id_low) if t not in _GENERIC_TOKENS and len(t) >= 4}
+            nm_toks = {t for t in re.findall(r"[a-z0-9]+", nm_low) if t not in _GENERIC_TOKENS and len(t) >= 4}
+            if id_toks and nm_toks and (id_toks & nm_toks):
+                normal_score = 1
+    if (
+        isinstance(ruta_js, str)
+        and ruta_js.startswith("xinput:")
+        and any(tok in id_low for tok in ("xinput", "standard gamepad", "xbox", "gamesir"))
+    ):
+        return max(normal_score, 2)
+    return normal_score
 
 
 def _es_mando_gamepad(nombre):
@@ -460,8 +541,8 @@ def abrir_proceso(orden, registro, **entorno):
         }
         if IS_WIN:
             kwargs["creationflags"] = (
-                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
         else:
             kwargs["start_new_session"] = True
@@ -591,6 +672,15 @@ def iniciar():
         cmd = [sys.executable, "-B", str(RAIZ / "pilot/fpvi_pilot.py"), "--profile", str(perfil), *opciones]
         proceso = abrir_proceso(cmd, registro, FPVI_PUENTE_ACTIVO="1", FPVI_RUNTIME_DIR=fp.runtime_dir())
         _win_pid_file().write_text(str(proceso.pid), encoding="utf-8")
+        audio_exe = _find_win_audio_exe()
+        if audio_exe is not None and _win_audio_enabled(perfil):
+            audio_log = RAIZ / "build/sonido.log"
+            audio_proc = abrir_proceso(
+                [str(audio_exe), "--shm-tune"],
+                audio_log,
+                FPVI_RUNTIME_DIR=fp.runtime_dir(),
+            )
+            _win_audio_pid_file().write_text(str(audio_proc.pid), encoding="utf-8")
     else:
         proceso = abrir_proceso([str(RAIZ / "volar-gta.sh"), str(perfil), *opciones], registro,
                                 FPVI_PUENTE_ACTIVO="1")
@@ -603,6 +693,8 @@ def iniciar():
         time.sleep(0.05)
     else:
         detener()
+    if IS_WIN:
+        _stop_win_audio()
     lineas = registro.read_text(errors="replace").strip().splitlines()
     raise Error(SIN_PILOTO, "El piloto no ha arrancado. " + (lineas[-1][:300] if lineas else ""))
 
@@ -732,10 +824,7 @@ def abrir_juego():
                 stdout=salida,
                 stderr=subprocess.STDOUT,
                 env={**os.environ, **win_env},
-                creationflags=(
-                    getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                    | getattr(subprocess, "DETACHED_PROCESS", 0)
-                ),
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             )
         if familia == "vodka" and launch_exe.name.lower() == "vodka-launcher.exe":
             return "Launcher de Vodka abierto: pulsa Jugar en él."

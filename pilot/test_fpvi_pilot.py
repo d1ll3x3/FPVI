@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 import fpvi_pilot as fp
@@ -1517,6 +1518,105 @@ class SubtrimAndAux(unittest.TestCase):
         self.assertIn(fp.CMD_CYCLE_PID, cmds)
         self.assertIn(fp.CMD_CYCLE_OSD, cmds)
         self.assertEqual(fm_calls, [2])
+
+
+class XInputMappingTests(unittest.TestCase):
+    """Verify Windows XInput axes and buttons match Linux joydev 1:1."""
+
+    def _make_fake_dll(self, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0, buttons=0):
+        class FakeDll:
+            def XInputGetState(self, idx, state_ptr):
+                st = state_ptr._obj
+                st.dwPacketNumber = 1
+                st.Gamepad.wButtons = buttons
+                st.Gamepad.bLeftTrigger = lt
+                st.Gamepad.bRightTrigger = rt
+                st.Gamepad.sThumbLX = lx
+                st.Gamepad.sThumbLY = ly
+                st.Gamepad.sThumbRX = rx
+                st.Gamepad.sThumbRY = ry
+                return 0
+        return FakeDll()
+
+    def test_gamesir_mode2_axes_and_triggers(self):
+        perfil = fp.cargar_perfil(Path(__file__).resolve().parent.parent / "profiles/GameSir-Mode2.json")
+        ident, mapa = fp.elegir_dispositivo(perfil)
+        m = fp.XInputMando(0, self._make_fake_dll())
+        self.assertEqual(m.codigos, [0, 1, 2, 3, 4, 5])
+        adj = fp.ajustar_ejes(mapa, ident, m.codigos)
+
+        # Stick down (sThumbLY = -32767) -> gas == 0.0, LT untouched -> ejes[2] == -1.0
+        m._dll = self._make_fake_dll(lx=0, ly=-32767, rx=0, ry=0, lt=0, rt=0)
+        m.leer()
+        self.assertEqual(m.ejes[2], -1.0)
+        self.assertEqual(m.ejes[5], -1.0)
+        roll, pitch, yaw, gas = m.canales(adj)
+        self.assertAlmostEqual(gas, 0.0, places=5)
+        self.assertAlmostEqual(roll, 0.0, places=5)
+        self.assertAlmostEqual(pitch, 0.0, places=5)
+        self.assertAlmostEqual(yaw, 0.0, places=5)
+
+        # Stick up (sThumbLY = +32767) -> gas == 1.0, right-stick-right -> roll == +1.0, right-stick-up -> pitch == +1.0
+        m._dll = self._make_fake_dll(lx=32767, ly=32767, rx=32767, ry=32767, lt=0, rt=255)
+        m.leer()
+        roll, pitch, yaw, gas = m.canales(adj)
+        self.assertAlmostEqual(gas, 1.0, places=5)
+        self.assertAlmostEqual(roll, 1.0, places=5)
+        self.assertAlmostEqual(pitch, 1.0, places=5)
+        self.assertAlmostEqual(yaw, 1.0, places=5)
+        self.assertEqual(m.ejes[2], -1.0)
+        self.assertEqual(m.ejes[5], 1.0)
+
+        # int16 min (-32768) clamps cleanly to +1.0 down -> gas == 0.0
+        m._dll = self._make_fake_dll(lx=0, ly=-32768, rx=0, ry=-32768)
+        m.leer()
+        self.assertEqual(m.ejes[1], 1.0)
+        self.assertEqual(m.ejes[4], 1.0)
+        self.assertAlmostEqual(m.canales(adj)[3], 0.0, places=5)
+
+    def test_xbox_standard_gamepad_browser_profile(self):
+        ident = "Xbox 360 Controller (XInput STANDARD GAMEPAD)"
+        mapa = [
+            {"axis": 2, "min": -1, "max": 1, "invert": False},  # Roll -> RX (3)
+            {"axis": 3, "min": -1, "max": 1, "invert": True},   # Pitch -> RY (4)
+            {"axis": 0, "min": -1, "max": 1, "invert": False},  # Yaw -> LX (0)
+            {"axis": 1, "min": -1, "max": 1, "invert": True},   # Thr -> LY (1)
+        ]
+        m = fp.XInputMando(0, self._make_fake_dll(lx=0, ly=-32767, rx=32767, ry=32767, lt=0))
+        adj = fp.ajustar_ejes(mapa, ident, m.codigos)
+        self.assertEqual([x["axis"] for x in adj], [3, 4, 0, 1])
+
+        m.leer()
+        roll, pitch, yaw, gas = m.canales(adj)
+        self.assertAlmostEqual(gas, 0.0, places=5)
+        self.assertAlmostEqual(roll, 1.0, places=5)
+        self.assertAlmostEqual(pitch, 1.0, places=5)
+        self.assertAlmostEqual(yaw, 0.0, places=5)
+        self.assertEqual(m.ejes[2], -1.0)
+
+        m._dll = self._make_fake_dll(lx=0, ly=32767, rx=32767, ry=32767, lt=0)
+        m.leer()
+        roll, pitch, yaw, gas = m.canales(adj)
+        self.assertAlmostEqual(gas, 1.0, places=5)
+        self.assertAlmostEqual(roll, 1.0, places=5)
+        self.assertAlmostEqual(pitch, 1.0, places=5)
+
+    def test_button_remapping_matches_joydev(self):
+        # L3 (bit 6 -> btn 9), R3 (bit 7 -> btn 10), A (bit 12 -> btn 0), DUp (bit 0 -> btn 11)
+        mask = (1 << 6) | (1 << 7) | (1 << 12) | (1 << 0)
+        m = fp.XInputMando(0, self._make_fake_dll(buttons=mask))
+        m.leer()
+        self.assertEqual(set(m.pulsados.keys()), {0, 9, 10, 11})
+
+        # All mapped buttons verify 1:1
+        expected = {
+            12: 0, 13: 1, 14: 2, 15: 3, 8: 4, 9: 5, 5: 6, 4: 7,
+            10: 8, 6: 9, 7: 10, 0: 11, 1: 12, 2: 13, 3: 14,
+        }
+        for src_bit, dst_btn in expected.items():
+            m2 = fp.XInputMando(0, self._make_fake_dll(buttons=1 << src_bit))
+            m2.leer()
+            self.assertEqual(list(m2.pulsados.keys()), [dst_btn])
 
 
 if __name__ == "__main__":

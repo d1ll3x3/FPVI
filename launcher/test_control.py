@@ -475,5 +475,71 @@ class BridgeUpdate(Base):
                 proc.wait()
 
 
+class WindowsLauncherTests(Base):
+    def test_ident_matches_xinput_browser_ids(self):
+        for ident in (
+            "Xbox 360 Controller (XInput STANDARD GAMEPAD)",
+            "GameSir-T4k (Vendor: 3537 Product: 1010)",
+            "Controller (XInput STANDARD GAMEPAD)",
+        ):
+            with self.subTest(ident=ident):
+                self.assertGreaterEqual(c._ident_matches(ident, "GameSir T4 Kaleid", "xinput:0"), 2)
+        self.assertEqual(c._ident_matches("Logitech Extreme 3D Pro", "Other Stick", "xinput:0"), 0)
+
+    def test_abrir_juego_windows_keeps_window_visible(self):
+        fake_exe = self.raiz / "vodka-launcher.exe"
+        fake_exe.write_bytes(b"")
+        popen_calls = []
+
+        def fake_popen(cmd, **kwargs):
+            popen_calls.append((cmd, kwargs))
+            return mock.Mock(pid=1234)
+
+        detached = 0x00000008
+        no_window = 0x08000000
+        new_group = 0x00000200
+        with (
+            mock.patch.object(c, "IS_WIN", True),
+            mock.patch.object(c, "juego_abierto", lambda: False),
+            mock.patch.object(c, "elegir_juego", lambda: (fake_exe, {"FPVI_FAMILIA": "vodka", "FPVI_TECLA": "F4"})),
+            mock.patch.object(c, "_stage_windows_mods", lambda *_: (self.raiz / "mods", {})),
+            mock.patch.object(c, "_pick_windows_launcher", lambda exe, fam: exe),
+            mock.patch.object(c.subprocess, "CREATE_NEW_PROCESS_GROUP", new_group, create=True),
+            mock.patch.object(c.subprocess, "DETACHED_PROCESS", detached, create=True),
+            mock.patch.object(c.subprocess, "CREATE_NO_WINDOW", no_window, create=True),
+            mock.patch.object(c.subprocess, "Popen", fake_popen),
+        ):
+            msg = c.abrir_juego()
+        self.assertIn("Launcher de Vodka abierto", msg)
+        self.assertEqual(len(popen_calls), 1)
+        flags = popen_calls[0][1]["creationflags"]
+        self.assertEqual(flags, new_group)
+        self.assertFalse(flags & detached)
+        self.assertFalse(flags & no_window)
+
+    def test_abrir_proceso_windows_hides_console(self):
+        popen_calls = []
+
+        def fake_popen(cmd, **kwargs):
+            popen_calls.append((cmd, kwargs))
+            return mock.Mock(pid=4321)
+
+        detached = 0x00000008
+        no_window = 0x08000000
+        new_group = 0x00000200
+        with (
+            mock.patch.object(c, "IS_WIN", True),
+            mock.patch.object(c.subprocess, "CREATE_NEW_PROCESS_GROUP", new_group, create=True),
+            mock.patch.object(c.subprocess, "DETACHED_PROCESS", detached, create=True),
+            mock.patch.object(c.subprocess, "CREATE_NO_WINDOW", no_window, create=True),
+            mock.patch.object(c.subprocess, "Popen", fake_popen),
+        ):
+            c.abrir_proceso(["python.exe", "-B", "pilot/fpvi_pilot.py"], self.raiz / "build/test.log")
+        self.assertEqual(len(popen_calls), 1)
+        flags = popen_calls[0][1]["creationflags"]
+        self.assertEqual(flags, no_window | new_group)
+        self.assertFalse(flags & detached)
+
+
 if __name__ == "__main__":
     unittest.main()
