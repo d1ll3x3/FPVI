@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.png" width="100%" alt="FPVI">
+  <img src="docs/brand/banner-v2.png" width="100%" alt="FPVI">
 </p>
 
 <p align="center">
@@ -218,7 +218,7 @@ With the game closed, turn on *Drone from outside* on the Start page and start t
 ---
 
 <p align="center">
-  <img src="docs/brand/icon.svg" width="72" alt="FPVI"><br>
+  <img src="docs/brand/icon-v2.svg" width="72" alt="FPVI"><br>
   <strong>Independent community project</strong> · <a href="LICENSE">License</a> · <a href="NOTICE.md">Third-party notices</a> · <a href="https://www.reddit.com/r/FPVI/">r/FPVI</a><br>
   <sub>No game files are included. Not affiliated with the developer or publisher of the game.</sub>
 </p>

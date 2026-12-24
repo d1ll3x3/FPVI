@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner.png" width="100%" alt="FPVI">
+  <img src="docs/brand/banner-v2.png" width="100%" alt="FPVI">
 </p>
 
 <p align="center">
@@ -218,7 +218,7 @@ Con el juego cerrado, enciende *Dron desde fuera* en la página Inicio y abre el
 ---
 
 <p align="center">
-  <img src="docs/brand/icon.svg" width="72" alt="FPVI"><br>
+  <img src="docs/brand/icon-v2.svg" width="72" alt="FPVI"><br>
   <strong>Proyecto independiente de la comunidad</strong> · <a href="LICENSE">Licencia</a> · <a href="NOTICE.md">Avisos de terceros</a> · <a href="https://www.reddit.com/r/FPVI/">r/FPVI</a><br>
   <sub>No incluye archivos del juego. Sin relación con el desarrollador ni el editor del juego.</sub>
 </p>
