@@ -35,6 +35,7 @@ Sin ellas, el piloto funciona como describe `README.md`.
 |---|---|
 | `--gate-world` | Solo vuela con entorno del juego y tras 0,4 s de gas abajo |
 | `--wait-low` | Al arrancar espera 0,4 s de gas abajo, sin límite de tiempo, en vez de salir |
+| `--hot-plug` | Si falta el mando lo espera, y sigue con ese mismo o con otro que se enchufe |
 | `--right-button N` | Endereza el dron al mantener el botón 0,6 s |
 | `--camera-key TECLA` | Tecla que sale en el aviso de espera al juego (F7 de fábrica) |
 

@@ -57,7 +57,7 @@ la cámara siguen activas: no se repiten `/profile` ni `/game`.
 
 El acceso **FPVI · GameSir (Modo 2)** y `reiniciar-gamesir.sh` usan
 `profiles/GameSir-Mode2.json` con
-`--right-button 9 --reset-button 10 --wait-low --gate-world`. Los gatillos no se usan.
+`--right-button 9 --reset-button 10 --wait-low --gate-world --hot-plug`. Los gatillos no se usan.
 
 | Control | Acción |
 |---|---|
@@ -75,14 +75,14 @@ stick izquierdo abajo mientras los pulsas.
 
 ## Sonido opcional
 
-`volar-gta.sh` lanza `audio/sonido.sh` junto al piloto si el perfil contiene:
+`fly-gta.sh` lanza `audio/sound.sh` junto al piloto si el perfil contiene:
 
 ```json
 "audio": {"enabled": true, "volume": 0.5, "motors": 0.8, "wind": 0.4}
 ```
 
 Por defecto no hay sonido: `enabled` debe ser exactamente `true` y los tres valores,
-números de 0 a 1. Si alguno falta o no es válido, o no existe `audio/sonido.sh`, avisa y
+números de 0 a 1. Si alguno falta o no es válido, o no existe `audio/sound.sh`, avisa y
 vuela sin sonido. Si el sonido falla, el vuelo continúa.
 
 Al terminar el piloto se cierran el sonido y el puente que haya arrancado el propio
@@ -117,7 +117,13 @@ reescala, sin salto y conservando el recorrido completo. En el gas actúa alrede
    los ciclos perdidos, hasta 40 pasos por petición; lo que pase de 100 ms se descarta.
 5. Al salir, `POST /game` con `0`.
 
-Si se desconecta el mando, o el servidor da un error o tarda más de 1,5 s, deja de
+Con `--hot-plug` (el lanzador lo pasa siempre, y pide `--gate-world`) el mando se puede
+desenchufar y volver a enchufar, o cambiar por otro: mientras falta, el dron está desarmado y
+cae, y el juego y la cámara siguen. Busca cada 0,5 s; el mismo mando, o uno recién enchufado,
+entra al momento, y uno que ya estaba puesto, a los 3 s. Para volver a armar hay que bajar el
+gas, o quitar y poner el interruptor de armar.
+
+Sin `--hot-plug`, si se desconecta el mando, o si el servidor da un error o tarda más de 1,5 s, deja de
 enviar pasos y sale. La simulación queda congelada, porque solo avanza con `/step`. No
 se reconecta solo: vuelve a lanzarlo con el gas abajo. Con `--gate-world` sí se recupera:
 ver «Enlace perdido» en `MODE2.md`.

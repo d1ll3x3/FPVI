@@ -101,17 +101,17 @@ function drawPlot(canvas,data,series,minVal,maxVal){
   const ctx=canvas.getContext('2d');
   const w=canvas.width,h=canvas.height;
   ctx.clearRect(0,0,w,h);
-  ctx.fillStyle='#0a0c15';
+  ctx.fillStyle=cssColour('bg');
   ctx.fillRect(0,0,w,h);
-  ctx.strokeStyle='#1f2238';
+  ctx.strokeStyle=cssColour('line');
   ctx.lineWidth=1;
   for(let i=0;i<=4;i++){
     const y=10+(h-22)*(i/4);
     ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();
   }
   if(!data.length){
-    ctx.fillStyle='#6d7190';
-    ctx.font='12px monospace';
+    ctx.fillStyle=cssColour('dim');
+    ctx.font='12px system-ui';
     ctx.fillText(L('Fly a practice run to populate blackbox traces.','Haz un vuelo de práctica para ver las curvas.'),16,h*0.5);
     return;
   }
@@ -144,18 +144,18 @@ function renderBlackbox(){
       peakRpm=Math.max(peakRpm,r[15],r[16],r[17],r[18]);
     }
     stats.innerHTML=[
-      [L('SAMPLES','MUESTRAS'),data.length],
-      [L('DURATION','DURACIÓN'),dur.toFixed(1)+' s'],
-      [L('PEAK THR','GAS MÁX.'),Math.round(peakThr)+'%'],
-      [L('PEAK RPM','RPM MÁX.'),Math.round(peakRpm)],
-      [L('MAX ALT','ALT. MÁX.'),maxAlt.toFixed(1)+' m'],
-      [L('MAX SPD','VEL. MÁX.'),maxSpd.toFixed(1)+' km/h']
+      [L('Samples','Muestras'),data.length],
+      [L('Duration','Duración'),dur.toFixed(1)+' s'],
+      [L('Peak throttle','Gas máx.'),Math.round(peakThr)+'%'],
+      [L('Peak RPM','RPM máx.'),Math.round(peakRpm)],
+      [L('Top altitude','Alt. máx.'),maxAlt.toFixed(1)+' m'],
+      [L('Top speed','Vel. máx.'),maxSpd.toFixed(1)+' km/h']
     ].map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
   }
-  drawPlot($('bbRcCanvas'),data,[[1,'#ff79a7'],[2,'#63f3dc'],[3,'#ffd27e'],[4,'#9e8cff']],-1,1);
+  drawPlot($('bbRcCanvas'),data,channelColors.map((c,i)=>[i+1,c]),-1,1);
   let rpmMax=30000;
   for(const r of data)rpmMax=Math.max(rpmMax,r[15],r[16],r[17],r[18]);
-  drawPlot($('bbRpmCanvas'),data,[[15,'#63f3dc'],[16,'#ff79a7'],[17,'#ffd27e'],[18,'#9e8cff']],0,Math.ceil(rpmMax/5000)*5000);
+  drawPlot($('bbRpmCanvas'),data,channelColors.map((c,i)=>[i+15,c]),0,Math.ceil(rpmMax/5000)*5000);
 }
 
 function osdSettings(){
@@ -182,8 +182,8 @@ window.flightTab=i=>{
       '<summary><b>'+L('Blackbox Flight Analyzer','Analizador Blackbox')+'</b> · <small>'+L('Roll / Pitch / Yaw / Throttle & Motor RPM 1–4','Roll / Pitch / Yaw / Gas y RPM Motores 1–4')+'</small></summary>'+
       '<div class="bbStats" id="bbStats"></div>'+
       '<div class="bbCharts">'+
-        '<div class="bbCard"><div class="bbLegend"><span style="color:#ff79a7">Roll</span><span style="color:#63f3dc">Pitch</span><span style="color:#ffd27e">Yaw</span><span style="color:#9e8cff">'+L('Throttle','Gas')+'</span></div><canvas id="bbRcCanvas" width="520" height="170"></canvas></div>'+
-        '<div class="bbCard"><div class="bbLegend"><span style="color:#63f3dc">M1</span><span style="color:#ff79a7">M2</span><span style="color:#ffd27e">M3</span><span style="color:#9e8cff">M4</span></div><canvas id="bbRpmCanvas" width="520" height="170"></canvas></div>'+
+        '<div class="bbCard"><div class="bbLegend"><span style="color:var(--roll)">Roll</span><span style="color:var(--pitch)">Pitch</span><span style="color:var(--yaw)">Yaw</span><span style="color:var(--throttle)">'+L('Throttle','Gas')+'</span></div><canvas id="bbRcCanvas" width="520" height="170"></canvas></div>'+
+        '<div class="bbCard"><div class="bbLegend"><span style="color:var(--roll)">M1</span><span style="color:var(--pitch)">M2</span><span style="color:var(--yaw)">M3</span><span style="color:var(--throttle)">M4</span></div><canvas id="bbRpmCanvas" width="520" height="170"></canvas></div>'+
       '</div>'+
     '</details>';
   $('panel').prepend(modeSelector());
@@ -195,11 +195,17 @@ window.flightTab=i=>{
   $('log').onclick=()=>download('FPVI-flight.csv',['time,roll,pitch,yaw,throttle,x,y,z,vx,vy,vz,qw,qx,qy,qz,rpm0,rpm1,rpm2,rpm3,V,A',...(record.length?record:lastRecord).map(row=>row.join(','))].join('\n'));
   $('blackboxPanel').ontoggle=()=>renderBlackbox();
   renderBlackbox();
+  mountSection('recorderPanel',window.mountBlackbox);
   draw({position:[0,.03,0],quaternion:[1,0,0,0],velocity:[0,0,0],voltage:0,time:0},0);
 };
 
 function draw(s,throttle,rc=[0,0,0,throttle]){
-  const c=$('screen').getContext('2d'),[w,x,y,z]=s.quaternion,[X,Y,Z]=s.position;
+  // Drawn in 1280 x 720 units on as many pixels as the screen gives it: shrinking a finished picture
+  // would chew its small letters.
+  const screen=$('screen'),wide=Math.max(320,Math.min(2560,Math.round((screen.clientWidth||1280)*devicePixelRatio)));
+  if(screen.width!==wide){screen.width=wide;screen.height=Math.round(wide*9/16)}
+  const c=screen.getContext('2d'),[w,x,y,z]=s.quaternion,[X,Y,Z]=s.position;
+  c.setTransform(wide/1280,0,0,wide/1280,0,0);
   const f=640/Math.tan(cam.fov*Math.PI/360),a=cam.tilt*Math.PI/180,C=Math.cos(a),S=Math.sin(a);
   function view(i,j,k){
     i-=X;j-=Y+.06;k-=Z;
@@ -218,25 +224,25 @@ function draw(s,throttle,rc=[0,0,0,throttle]){
   }
   if(!c.sky){
     const sky=c.sky=c.createLinearGradient(0,0,0,720);
-    sky.addColorStop(0,'#251346');sky.addColorStop(.55,'#ec5182');sky.addColorStop(1,'#ffb464');
+    sky.addColorStop(0,'#22303c');sky.addColorStop(.55,'#64798a');sky.addColorStop(1,'#c7ad93');
   }
   c.fillStyle=c.sky;c.fillRect(0,0,1280,720);
   const up=view(X,Y+1,Z);
   c.save();c.translate(640,360);c.rotate(Math.atan2(up[0],up[1]));
   const h=f*up[2]/Math.max(.00001,Math.hypot(up[0],up[1]));
-  if(h>-900&&h<1000){c.fillStyle='#ffdc99';c.beginPath();c.arc(335,h-36,90,0,Math.PI*2);c.fill()}
-  c.fillStyle='#181430';c.fillRect(-900,Math.max(-900,h),1800,2000);c.restore();
+  if(h>-900&&h<1000){c.fillStyle='#efe2cb';c.beginPath();c.arc(335,h-36,90,0,Math.PI*2);c.fill()}
+  c.fillStyle='#23282a';c.fillRect(-900,Math.max(-900,h),1800,2000);c.restore();
   const bx=Math.floor(X/4)*4,bz=Math.floor(Z/4)*4;
   c.beginPath();
   for(let n=-140;n<=140;n+=4){
     line(view(bx+n,0,bz-140),view(bx+n,0,bz+140));
     line(view(bx-140,0,bz+n),view(bx+140,0,bz+n));
   }
-  c.strokeStyle='#76427e';c.lineWidth=1;c.stroke();
+  c.strokeStyle='#465054';c.lineWidth=1;c.stroke();
   for(let n=10;n>=1;n--){
     const d=n*12,l=n<3?0:Math.sin(n)*6;
     const pts=[[-2,0],[-2,4],[2,4],[2,0]].map(([u,v])=>view(l+u,v,d));
-    for(let k=1;k<4;k++)line(pts[k-1],pts[k],n%2?'#62f9ff':'#ff538f',Math.min(50,Math.max(1,80/Math.max(1,pts[k][2]))));
+    for(let k=1;k<4;k++)line(pts[k-1],pts[k],n%2?'#ff9b5e':'#eceef0',Math.min(50,Math.max(1,80/Math.max(1,pts[k][2]))));
   }
   drawOSD(c,s,throttle,rc,cam);
 }

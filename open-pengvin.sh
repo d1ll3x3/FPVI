@@ -163,5 +163,26 @@ rm -rf -- "$backup"
 backup=""
 trap - EXIT
 
+# The 3D models, where the plugin looks for its data: those made on this computer (tools/pack_native_models.py), or
+# else those of the package. Files that are the same stay as they are.
+models=${FPVI_PENGVIN_MODELS_DIR:-$root/build/models-pengvin}
+[[ -n ${FPVI_PENGVIN_MODELS_DIR:-} || -n $(compgen -G "$models/*.ztyp") ]] || models=$root/plugins/pengvin/models
+if [[ -n $(compgen -G "$models/*.ztyp") ]]; then
+  data=$mods_dir/.pengvin/data/$plugin/models
+  mkdir -p "$data"
+  for f in "$models"/*.zdr "$models"/*.ztyp; do
+    cmp -s "$f" "$data/${f##*/}" || install -m644 "$f" "$data/"
+  done
+fi
+
+# 6. The video layer behind the camera filters. In a data folder of PengVIn's own it is always on; in the session's
+# only with this variable, so that no other program loads it.
+if [[ -n ${PENGVIN_HOME:-} ]]; then
+  python3 -B "$root/launcher/video_layer.py" "$XDG_DATA_HOME" >/dev/null || echo "FPVI: camera filters not available" >&2
+else
+  python3 -B "$root/launcher/video_layer.py" "$XDG_DATA_HOME" --shared >/dev/null || echo "FPVI: camera filters not available" >&2
+  export FPVI_VIDEO_LAYER=1
+fi
+
 echo "FPVI: launcher de PengVIn abierto ($bin gui); pulsa Jugar en él."
 exec "$bin" gui "$@"

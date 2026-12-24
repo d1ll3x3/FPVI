@@ -7,6 +7,7 @@ import json
 import math
 import mmap
 import os
+import queue
 import re
 import select
 import signal
@@ -49,10 +50,8 @@ SHM_RC_STRUCT = struct.Struct("<QQ4fBBBBI")  # 40 bytes
 SHM_FLAG_BRIDGE_ACTIVE = 1 << 0
 SHM_FLAG_CONSUMER_ATTACHED = 1 << 1
 SHM_FLAG_CAMERA_FLYING = 1 << 2
-SHM_FLAG_WAITING_FOR_GAS = 1 << 3
+SHM_FLAG_MENU_OPEN = 1 << 7
 SHM_FLAG_SHM_RC_ACTIVE = 1 << 8
-SHM_FLAG_CUSTOM_SPAWN_SET = 1 << 9
-SHM_FLAG_MENU_PAUSE_ACTIVE = 1 << 10
 SHM_CONTACT_MAX_LAG = 120
 SHM_SEQLOCK_RETRIES = 16
 SHM_CONSUMER_TIMEOUT_NS = 600_000_000
@@ -68,13 +67,18 @@ NEUTRO_3D = 0.05             # semiancho del centro del gas en 3D, el del puente
 RATE, TRES_D = 0, 3          # modos de POST /mode
 VIGILANCIA = 1.0             # s entre consultas de /status mientras no hay entorno
 LIBRE = 1.5                  # s sin actividad ajena antes de recuperar el juego
+BUSQUEDA = 0.5               # s between looks for a controller that has gone
+ESPERA_MISMO = 3.0           # s before another one that was already plugged in is taken instead
 RECONEXION = 15              # s que se espera a un puente que ha dejado de responder
 NADA, REINICIAR, ENDEREZAR = 0, 1, 2  # /step and SHM command codes
 CMD_CYCLE_OSD = 3
 CMD_CYCLE_PID = 4
 CMD_SET_SPAWN = 5
 CMD_TOGGLE_ARM = 7
+CMD_ARM = 9  # clears the menu's own "disarmed", so that arming by hand always arms
+CMD_VIEW = 8
 PULSACION_ARM = 0.05
+SIN_MANDO = 2  # in the waiting_for_gas byte: there is no controller. A bridge that does not know it reads "waiting"
 AUX_SLOTS = ("arm", "turtle", "respawn", "set_spawn", "flight_mode", "cycle_pid", "cycle_osd")
 FLIGHT_MODE_CYCLE = (0, 2, 1)  # Acro -> Horizon -> Angle -> Acro
 DEADBAND_MAX = 0.25          # mismo límite que la UI
@@ -91,6 +95,10 @@ def _ior(numero, tam):
 
 class Fallo(Exception):
     """Error previsto; su texto se muestra al usuario."""
+
+
+class MandoPerdido(Fallo):
+    """The controller in use has gone: unplugged, switched off or out of battery."""
 
 
 class Rechazo(Fallo):
@@ -140,10 +148,10 @@ def cuerpo_perfil(perfil):
 
 
 # POST /craft, en orden: clave, mínimo, máximo, valor si falta, entero. Límites de bridge/README.md.
-MONTAJE = (("massG", 150, 1200, 315, False), ("cells", 2, 6, 4, True),
-           ("capacityMah", 450, 6000, 1300, False), ("kv", 1000, 3500, 2500, False),
-           ("diameterIn", 3, 7, 5.1, False), ("pitchIn", 2, 6, 4.6, False),
-           ("blades", 2, 4, 3, True))
+MONTAJE = (("massG", 15, 12000, 315, False), ("cells", 1, 12, 4, True),
+           ("capacityMah", 100, 30000, 1300, False), ("kv", 100, 40000, 2500, False),
+           ("diameterIn", 1, 14, 5.1, False), ("pitchIn", 0.5, 13, 4.6, False),
+           ("blades", 2, 6, 3, True))
 GRUPOS = ("battery", "esc", "motor", "prop", "frame")
 
 
@@ -158,7 +166,9 @@ def cuerpo_montaje(perfil):
     if not isinstance(craft, dict):
         raise Fallo("Perfil: «craft» no es un objeto")
     if "modelId" in craft or "parts" in craft:
-        piezas = craft.get("parts", {})
+        piezas = craft.get("parts")
+        if piezas is None:
+            piezas = {}
         if not isinstance(piezas, dict):
             raise Fallo("Perfil: «craft.parts» no es un objeto")
         # Con ids valen también los valores propios de la pieza: los límites los comprueba el puente.
@@ -345,6 +355,8 @@ def parsear_aux(perfil, ident):
             except Fallo:
                 continue
             limpio[slot] = {"kind": "button", "index": idx}
+            # hold: a switch that keeps its position, read as it is. Without it, each press changes.
+            limpio[slot].update({k: True for k in ("hold", "std") if b.get(k) is True})
         elif kind == "axis":
             try:
                 eje = _numero(b.get("axis"), 0, 63, f"aux.{slot}.axis", entero=True)
@@ -356,7 +368,90 @@ def parsear_aux(perfil, ident):
                 continue
             limpio[slot] = {"kind": "axis", "axis": eje, "min": lo, "max": hi,
                             "invert": bool(b.get("invert", False))}
+            if b.get("std") is True:
+                limpio[slot]["std"] = True
     return limpio
+
+
+# The browser numbers a "standard gamepad" its own way: kernel codes of its buttons, and those that
+# joydev gives as axes (code, direction): the triggers and the cross.
+_STD_BOTON = {0: 0x130, 1: 0x131, 2: 0x133, 3: 0x134, 4: 0x136, 5: 0x137, 8: 0x13A, 9: 0x13B, 10: 0x13D, 11: 0x13E, 16: 0x13C}
+_STD_EJE = {6: (0x02, 1), 7: (0x05, 1), 12: (0x11, -1), 13: (0x11, 1), 14: (0x10, -1), 15: (0x10, 1)}
+_XPAD = [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13C, 0x13D, 0x13E]  # and XInputMando
+
+
+def traducir_aux(limpio, ident, mando):
+    """From the browser's numbers to those of this controller. What it does not have is left out."""
+    mando = getattr(mando, "mando", mando)  # the real one behind a MandoEnchufable
+    codigos = getattr(mando, "codigos_boton", None) or _XPAD
+    ejes = list(getattr(mando, "codigos", ()))
+    fuera = {}
+    for slot, b in limpio.items():
+        b = dict(b)
+        std = b.pop("std", False) or "STANDARD GAMEPAD" in (ident or "").upper()
+        if std and b["kind"] == "button":
+            i = b["index"]
+            if i in _STD_BOTON:
+                if _STD_BOTON[i] not in codigos:
+                    continue
+                b["index"] = codigos.index(_STD_BOTON[i])
+            elif i in _STD_EJE:
+                codigo, lado = _STD_EJE[i]
+                if codigo in ejes:
+                    b = {"kind": "axis", "axis": ejes.index(codigo), "min": -1, "max": 1, "invert": lado < 0,
+                         "press": True, "hold": b.get("hold", False)}
+                elif i >= 12 and isinstance(mando, _WinControllerBase):
+                    b["index"] = i - 1  # XInputMando gives the cross as buttons 11 to 14
+                else:
+                    continue
+        elif std and b["axis"] < 4 and all(c in ejes for c in (0, 1, 3, 4)):
+            b["axis"] = ejes.index((0, 1, 3, 4)[b["axis"]])
+        fuera[slot] = b
+    return fuera
+
+
+def aux_de(perfil, ident, mando):
+    """Bindings of the controller in use. Their key is the browser's name for it, maybe another one."""
+    todos = perfil.get("aux")
+    if not isinstance(todos, dict) or not todos:
+        return {}
+    clave = ident if ident in todos else next(iter(todos)) if len(todos) == 1 else None
+    return traducir_aux(parsear_aux(perfil, clave), clave, mando) if clave is not None else {}
+
+
+class AuxVivo:
+    """The file the Hangar rewrites with each change of a binding: it counts at once, without a restart."""
+
+    def __init__(self, ruta):
+        self.ruta, self._cuando = ruta, 0.0
+        self.datos = None  # the last bindings that came this way: they win over those of the profile
+        self._visto = self._sello()
+
+    def _sello(self):
+        try:
+            return os.stat(self.ruta).st_mtime_ns if self.ruta else None
+        except OSError:
+            return None
+
+    def nuevo(self, ident, mando):
+        """Bindings if the file has changed, else None. Looks twice a second."""
+        ahora = time.monotonic()
+        if not self.ruta or ahora < self._cuando:
+            return None
+        self._cuando = ahora + 0.5
+        sello = self._sello()
+        if sello is None or sello == self._visto:
+            return None
+        self._visto = sello
+        try:
+            with open(self.ruta, "rb") as f:
+                datos = json.loads(f.read(65537))
+        except (OSError, ValueError, RecursionError):
+            return None
+        if not isinstance(datos, dict):
+            return None
+        self.datos = datos
+        return aux_de({"aux": datos}, ident, mando)
 
 
 def _aux_axis_norm(raw, binding):
@@ -381,6 +476,30 @@ class AuxController:
     def _btn_down(self, mando, idx):
         return idx in mando.pulsados
 
+    def _down(self, mando, slot, b):
+        """A button, or a trigger or cross that is used as one."""
+        if b["kind"] == "button":
+            return self._btn_down(mando, b["index"])
+        return self._zone_2pos(slot, _aux_axis_norm(mando.ejes.get(b["axis"], -1.0 if not b["invert"] else 1.0), b)) == "high"
+
+    @staticmethod
+    def _as_button(b):
+        return b["kind"] == "button" or b.get("press", False)
+
+    def arms(self):
+        """None without a binding for it, else "press" or "switch"."""
+        b = self.bindings.get("arm")
+        return None if b is None else "press" if self._as_button(b) and not b.get("hold") else "switch"
+
+    def arm_switch_high(self, mando):
+        b = self.bindings["arm"]
+        if self._as_button(b):
+            return self._down(mando, "arm", b)
+        return _aux_axis_norm(mando.ejes.get(b["axis"], -1.0), b) >= 0.25
+
+    def uses(self, boton):
+        return any(b["kind"] == "button" and b["index"] == boton for b in self.bindings.values())
+
     def _zone_2pos(self, slot, u):
         prev = self._prev_zone.get(slot)
         if u >= 0.25:
@@ -403,8 +522,8 @@ class AuxController:
         self._prev_btn.clear()
         self._prev_zone.clear()
         for slot, b in self.bindings.items():
-            if b["kind"] == "button":
-                self._prev_btn[slot] = self._btn_down(mando, b["index"])
+            if self._as_button(b):
+                self._prev_btn[slot] = self._down(mando, slot, b)
             elif b["kind"] == "axis" and b["axis"] in mando.ejes:
                 u = _aux_axis_norm(mando.ejes[b["axis"]], b)
                 if slot == "flight_mode":
@@ -413,7 +532,8 @@ class AuxController:
                 else:
                     self._prev_zone[slot] = self._zone_2pos(slot, u)
 
-    def poll(self, mando):
+    def poll(self, mando, menu=False):
+        """menu: the F8 menu is open and takes the presses. Switches keep their say."""
         ev = {
             "arm_toggle": False,
             "arm_switch": None,
@@ -426,11 +546,21 @@ class AuxController:
             "flight_mode": None,
         }
         for slot, b in self.bindings.items():
-            if b["kind"] == "button":
-                down = self._btn_down(mando, b["index"])
+            if self._as_button(b):
+                down = self._down(mando, slot, b)
                 prev = self._prev_btn.get(slot, False)
                 self._prev_btn[slot] = down
-                if down and not prev:
+                if b.get("press"):
+                    self._prev_zone[slot] = "high" if down else "low"
+                if b.get("hold") and slot in ("arm", "flight_mode"):
+                    if slot == "arm":
+                        ev["arm_switch_state"] = down
+                        if down != prev:
+                            ev["arm_switch"] = down
+                    elif down != prev:
+                        self.flight_mode = ev["flight_mode"] = 1 if down else 0
+                    continue
+                if down and not prev and not menu:
                     if slot == "arm":
                         ev["arm_toggle"] = True
                     elif slot == "flight_mode":
@@ -629,7 +759,7 @@ class XInputMando(_WinControllerBase):
         st = self._state_cls()
         res = self._dll.XInputGetState(self.index, ctypes.byref(st))
         if res != 0:
-            raise Fallo("Controller disconnected")
+            raise MandoPerdido("Controller disconnected")
         gp = st.Gamepad
         self.ejes[0] = max(-1.0, min(1.0, gp.sThumbLX / 32767.0))       # Yaw / LX
         self.ejes[1] = max(-1.0, min(1.0, -gp.sThumbLY / 32767.0))      # Throttle / LY (+1 down, -1 up)
@@ -719,7 +849,7 @@ class WinMMMando(_WinControllerBase):
         info.dwFlags = self.JOY_RETURNALL
         res = self._winmm.joyGetPosEx(self.index, ctypes.byref(info))
         if res != 0:
-            raise Fallo("Controller disconnected")
+            raise MandoPerdido("Controller disconnected")
         c = self._caps
         vals = [
             self._norm_u(info.dwXpos, c.wXmin, c.wXmax),
@@ -1082,7 +1212,7 @@ class DirectInputMando(_WinControllerBase):
             self._poll(self._pdev)
             hr = self._get_state(self._pdev, ctypes.sizeof(st), ctypes.byref(st))
             if hr != 0:
-                raise Fallo("Controller disconnected")
+                raise MandoPerdido("Controller disconnected")
         raw_axes = (
             st.lX, st.lY, st.lZ, st.lRx, st.lRy, st.lRz, st.rglSlider[0], st.rglSlider[1],
         )
@@ -1253,7 +1383,7 @@ class SwitchProHidMando(_WinControllerBase):
             axes = self._latest_axes
             mask = self._latest_btns
         if err:
-            raise Fallo(err)
+            raise MandoPerdido(err)
         for i in range(4):
             self.ejes[i] = axes[i]
         self._update_buttons(mask)
@@ -1407,6 +1537,7 @@ class Mando:
     def __init__(self, fd, nombre="", codigos=(), botones=None):
         self.fd, self.nombre, self.codigos = fd, nombre, list(codigos)
         self.botones = botones  # cantidad, o None si no se conoce
+        self.codigos_boton = []  # kernel code of each one, if known
         self.ejes = {}
         self.pulsados = {}  # botón: instante en que se pulsó
         os.set_blocking(fd, False)
@@ -1462,7 +1593,13 @@ class Mando:
         except OSError as e:
             os.close(fd)
             raise Fallo(f"{ruta} no es un joystick /dev/input/jsN") from e
-        return cls(fd, nombre.split(b"\0")[0].decode("utf-8", "replace"), codigos, botones)
+        mando = cls(fd, nombre.split(b"\0")[0].decode("utf-8", "replace"), codigos, botones)
+        try:
+            crudo = fcntl.ioctl(fd, _ior(0x34, 1024), bytes(1024))
+            mando.codigos_boton = list(struct.unpack(f"{botones}H", crudo[:2 * botones]))
+        except (OSError, struct.error):
+            pass
+        return mando
 
     def cerrar(self):
         os.close(self.fd)
@@ -1475,9 +1612,9 @@ class Mando:
             except BlockingIOError:
                 break
             except OSError as e:
-                raise Fallo(f"Emisora desconectada ({errno.errorcode.get(e.errno, e.errno)})") from e
+                raise MandoPerdido(f"Emisora desconectada ({errno.errorcode.get(e.errno, e.errno)})") from e
             if not datos or len(datos) % EVENTO.size:
-                raise Fallo("Emisora desconectada")
+                raise MandoPerdido("Emisora desconectada")
             for _, valor, tipo, numero in EVENTO.iter_unpack(datos):
                 if tipo & ~INICIAL == EJE:
                     self.ejes[numero] = max(-1.0, valor / 32767)
@@ -1487,7 +1624,7 @@ class Mando:
                     # Soltado, o estado inicial: si ya estaba pulsado, hay que soltarlo antes.
                     self.pulsados.pop(numero, None)
         if self._poll.poll(0):
-            raise Fallo("Emisora desconectada")
+            raise MandoPerdido("Emisora desconectada")
 
     def canales(self, mapa):
         """[roll, pitch, yaw, gas], con la misma normalización que la UI."""
@@ -1507,6 +1644,169 @@ class Mando:
             return False
         del self.pulsados[boton]
         return True
+
+
+class _SinMando:
+    """What stands in for the controller while there is none."""
+
+    fd, nombre, codigos, codigos_boton, botones = None, "", (), (), None
+
+    def __init__(self):
+        self.ejes, self.pulsados = {}, {}
+
+    def leer(self):
+        raise MandoPerdido("Sin mando")
+
+    def mantenido(self, boton, duracion=None):
+        return False
+
+    def cerrar(self):
+        pass
+
+
+class Equipo:
+    """An open controller with all that goes with it: axes, profile and usual buttons."""
+
+    def __init__(self, mando, mapa, ident, perfil, reinicio=None, enderezar=None, vista=None, armar=None):
+        self.mando, self.mapa, self.ident, self.perfil = mando, mapa, ident, perfil
+        self.reinicio, self.enderezar, self.vista, self.armar = reinicio, enderezar, vista, armar
+
+
+class MandoEnchufable:
+    """A controller that may be unplugged and plugged in again, or changed for another one.
+
+    It reads as the one behind it. When that one goes, leer() raises MandoPerdido and esperar() looks
+    for the next: the same at once, and so any that has been plugged in since; one that was already
+    there only after ESPERA_MISMO, so that a loose cable does not hand the flight to it. That one is
+    given back as soon as the first returns and nobody is flying.
+    """
+
+    vuelve = True
+
+    def __init__(self, equipo, listar, montar):
+        self._equipar(equipo)
+        self._listar, self._montar = listar, montar
+        self.principal, self.prestado = equipo.mando.nombre, False
+        self._tareas, self._ocupado = queue.SimpleQueue(), False
+        self._hilo = self._hallado = None
+        self._cuando = 0.0
+        self._ha_vuelto = False
+        self._conocidos = self._nombres()
+
+    def _equipar(self, equipo):
+        self.equipo, self.mando = equipo, equipo.mando
+
+    def _nombres(self):
+        try:
+            return {c[1] for c in self._listar()}
+        except Exception:  # noqa: BLE001 - a driver that fails is the same as no controller
+            return set()
+
+    def __getattr__(self, nombre):
+        if nombre in ("mando", "equipo"):
+            raise AttributeError(nombre)
+        return getattr(self.mando, nombre)
+
+    def canales(self, _mapa=None):
+        return self.mando.canales(self.equipo.mapa)
+
+    def _lanzar(self, tarea):
+        """In a thread: some drivers take their time, and the bridge must hear from the pilot meanwhile.
+
+        One that never ends: Windows cancels what a thread was reading when it ends, and a controller
+        that it had opened would stay open and mute.
+        """
+        if self._ocupado:
+            return
+        if self._hilo is None:
+            self._hilo = threading.Thread(target=self._trabajar, name="fpvi-controllers", daemon=True)
+            self._hilo.start()
+        self._ocupado = True
+        self._tareas.put(tarea)
+
+    def _trabajar(self):
+        while True:
+            self._tareas.get()()
+            self._ocupado = False
+
+    def _buscar(self, viejo, todos):
+        if viejo is not None:
+            try:
+                viejo.cerrar()
+            except Exception:  # noqa: BLE001 - it is gone anyway
+                pass
+        try:
+            conectados = self._listar()
+        except Exception:  # noqa: BLE001
+            return
+        propios = [c for c in conectados if c[1] == self.principal]
+        nuevos = [c for c in conectados if c[1] != self.principal and c[1] not in self._conocidos]
+        for grupo, prestado in ((propios, False), (nuevos, False), (conectados if todos else [], True)):
+            if not grupo:
+                continue
+            try:
+                equipo = self._montar(grupo)
+            except Exception:  # noqa: BLE001 - gone again, busy or not for this profile: the next try tells
+                continue
+            self._hallado = equipo, prestado, {c[1] for c in conectados}
+            return
+
+    def esperar(self, motivo, parar, latido):
+        """Until there is a controller. latido() keeps the bridge informed; False ends the wait."""
+        aviso(f"{motivo}." if self._ha_vuelto else
+              f"{motivo}. Desarmado: conecta el mando o la emisora y sigue donde estabas.")
+        viejo, self.mando = self.mando, _SinMando()
+        self._hallado, self._ha_vuelto = None, False
+        desde, siguiente = time.monotonic(), 0.0
+        while not parar():
+            if latido() is False:
+                self._cerrar_fuera(viejo)
+                return False
+            ahora = time.monotonic()
+            if self._hallado is not None:
+                equipo, self.prestado, self._conocidos = self._hallado
+                self._hallado = None
+                self._equipar(equipo)
+                if not self.prestado:
+                    self.principal = equipo.mando.nombre
+                equipo.mando.pulsados.clear()
+                aviso(f"Mando conectado: {equipo.mando.nombre or 'sin nombre'}.")
+                return True
+            if ahora >= siguiente and not self._ocupado:
+                siguiente = ahora + BUSQUEDA
+                todos = ahora - desde >= ESPERA_MISMO
+                self._lanzar(lambda v=viejo, t=todos: self._buscar(v, t))
+                viejo = None
+            time.sleep(0.01)
+        self._cerrar_fuera(viejo)
+        return False
+
+    @staticmethod
+    def _cerrar_fuera(viejo):
+        if viejo is not None:
+            viejo.cerrar()
+
+    def ha_vuelto(self):
+        """Cierto si se vuela con otro y el de antes está otra vez. Mira cada pocos segundos."""
+        if not self.prestado:
+            return False
+        ahora = time.monotonic()
+        if ahora >= self._cuando:
+            self._cuando = ahora + 2.0
+
+            def mirar():
+                self._ha_vuelto = self.principal in self._nombres()
+            self._lanzar(mirar)
+        return self._ha_vuelto
+
+
+def leer_o_seguir(mando):
+    """Reads it. Without a controller that may come back, its loss ends the pilot, as ever."""
+    try:
+        mando.leer()
+    except MandoPerdido:
+        if not getattr(mando, "vuelve", False):
+            raise
 
 
 class Terminal:
@@ -1685,6 +1985,7 @@ class Puerta:
         self.abierta = self.mundo = self.avisado = False
         self.reposo, self.bajo = reposo, GasBajo(reposo)
         self.latch_armed = latch_armed
+        self.a_mano = False  # the player arms with a button or a switch: a low throttle does not
         self.manual_disarm = False
         self._cam_off_since = None
         self._arm_grace_until = 0.0
@@ -1697,11 +1998,17 @@ class Puerta:
         aviso("Manual disarm enabled." if self.manual_disarm else "Manual disarm cleared.")
         return not self.manual_disarm
 
+    def soltar(self):
+        """The controller has gone: what it had armed does not count for the next one."""
+        self.abierta = False
+        self._cam_off_since = None
+        self.bajo.olvidar()
+
     def pasa(self, gas):
         if self.manual_disarm:
             return False
         # El gas solo cuenta desde que hay entorno: lo bajado antes de la cámara no arma.
-        if not self.abierta and self.mundo and self.bajo.cumplido(gas):
+        if not self.abierta and self.mundo and (self.a_mano or self.bajo.cumplido(gas)):
             self.abierta = True
             self._cam_off_since = None
             aviso("Armado.")
@@ -1836,7 +2143,7 @@ def esperar_libre(cliente, mando, terminal, parar):
     """
     limite, previa, desde = time.monotonic() + RECONEXION, None, 0
     while not parar():
-        mando.leer()
+        leer_o_seguir(mando)
         terminal.pedido()
         try:
             estado = cliente.estado()
@@ -1920,18 +2227,22 @@ class ShmRcWriter:
 
     def write(self, rc, armed, command=0, waiting_for_gas=False, active=True):
         self.seq += 1
-        g = struct.unpack_from("<Q", self.mm, SHM_RC_GEN_OFF)[0]
-        if g & 1:
-            g += 1
-        struct.pack_into("<Q", self.mm, SHM_RC_GEN_OFF, g + 1)
-        SHM_RC_STRUCT.pack_into(
-            self.mm, SHM_RC_INPUT_OFF,
+        # Everything slow happens before the block is marked as being written: the bridge reads it
+        # hundreds of times a second and must find it whole.
+        payload = SHM_RC_STRUCT.pack(
             self.seq, time.time_ns(),
             float(rc[0]), float(rc[1]), float(rc[2]), float(rc[3]),
             1 if armed else 0, int(command) & 0xFF,
-            1 if waiting_for_gas else 0, 1 if active else 0, 0,
+            int(waiting_for_gas) & 0xFF, 1 if active else 0, 0,
         )
-        struct.pack_into("<Q", self.mm, SHM_RC_GEN_OFF, g + 2)
+        end = SHM_RC_INPUT_OFF + len(payload)
+        g = struct.unpack_from("<Q", self.mm, SHM_RC_GEN_OFF)[0]
+        if g & 1:
+            g += 1
+        busy, done = struct.pack("<Q", g + 1), struct.pack("<Q", g + 2)
+        self.mm[SHM_RC_GEN_OFF:SHM_RC_INPUT_OFF] = busy
+        self.mm[SHM_RC_INPUT_OFF:end] = payload
+        self.mm[SHM_RC_GEN_OFF:SHM_RC_INPUT_OFF] = done
         if active != self.active:
             self._set_rc_flag(active)
             self.active = active
@@ -1954,6 +2265,9 @@ class ShmRcWriter:
             if g1 == g2:
                 return val
         return None
+
+    def menu_open(self):
+        return bool(struct.unpack_from("<I", self.mm, SHM_FLAGS_OFF)[0] & SHM_FLAG_MENU_OPEN)
 
     def camera_flying(self):
         flags = struct.unpack_from("<I", self.mm, SHM_FLAGS_OFF)[0]
@@ -2014,14 +2328,30 @@ def enviar_modo_vuelo(direccion, modo):
 
 
 def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
-               esperar_bajo, puerta, arm_boton=None, aux_ctrl=None, on_flight_mode=None):
+               esperar_bajo, puerta, arm_boton=None, aux_ctrl=None, on_flight_mode=None, view_button=None,
+               aux_vivo=None, ident=None):
     """250 Hz SHM v4 RC flight loop (0 HTTP /step calls during flight)."""
-    poller = None
-    if not IS_WIN and mando.fd is not None:
-        poller = select.poll()
-        poller.register(mando.fd, select.POLLIN)
+    corte = False  # armed, righted or respawned with the throttle up: it stays cut until it has been down
+    fijos = (boton, enderezar, view_button)
+
+    def arma():
+        return (aux_ctrl.arms() if aux_ctrl is not None else None) or ("press" if arm_boton is not None else None)
+
+    def libres():
+        """The usual buttons of the controller, but those the player uses for something else."""
+        return [None if b is not None and aux_ctrl is not None and aux_ctrl.uses(b) else b for b in fijos]
+
+    def sondeo():
+        if IS_WIN or mando.fd is None:
+            return None
+        p = select.poll()
+        p.register(mando.fd, select.POLLIN)
         if terminal.fd is not None:
-            poller.register(terminal.fd, select.POLLIN)
+            p.register(terminal.fd, select.POLLIN)
+        return p
+    poller = sondeo()
+    vuelve = getattr(mando, "vuelve", False)
+    armado = False
     primero = True
     manual_disarm = False
     pending_cmd = NADA
@@ -2031,19 +2361,49 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
     prev_rc = None
     if aux_ctrl is not None:
         aux_ctrl.sync_initial(mando)
-        arm_b = aux_ctrl.bindings.get("arm")
-        if arm_b and arm_b["kind"] == "axis" and arm_b["axis"] in mando.ejes:
-            init_high = _aux_axis_norm(mando.ejes[arm_b["axis"]], arm_b) >= 0.25
-            manual_disarm = not init_high
-            if puerta is not None:
-                puerta.manual_disarm = manual_disarm
+    boton, enderezar, view_button = libres()
+    if arma() == "switch":
+        manual_disarm = not aux_ctrl.arm_switch_high(mando)
+    elif arma() == "press":
+        manual_disarm = puerta is not None  # the first press arms
     if puerta is not None:
         puerta.latch_armed = True
+        puerta.manual_disarm, puerta.a_mano = manual_disarm, arma() is not None
     try:
         while not parar():
             if not shm.bridge_alive():
                 return False  # bridge stopped or restarted
-            mando.leer()
+            try:
+                if vuelve and not armado and mando.ha_vuelto():
+                    raise MandoPerdido(f"Vuelve {mando.principal}")
+                mando.leer()
+            except MandoPerdido as e:
+                if not vuelve:
+                    raise
+                armado = False
+
+                def latido():
+                    shm.write([0.0, 0.0, 0.0, reposo.neutro], False, NADA, SIN_MANDO, active=True)
+                    return shm.bridge_alive()
+                if not mando.esperar(e, parar, latido):
+                    return parar()  # stopped, or else the bridge has gone
+                eq = mando.equipo
+                mapa, ident, arm_boton = eq.mapa, eq.ident, eq.armar
+                fijos = (eq.reinicio, eq.enderezar, eq.vista)
+                nuevos = aux_de(eq.perfil, ident, mando)
+                aux_ctrl = AuxController(nuevos, initial_mode=aux_ctrl.flight_mode if aux_ctrl is not None
+                                         else modo_vuelo(eq.perfil)) if nuevos else None
+                if aux_ctrl is not None:
+                    aux_ctrl.sync_initial(mando)
+                boton, enderezar, view_button = libres()
+                # Nothing it brings already pressed, up or switched on starts the motors.
+                corte, pending_cmd, prev_rc = True, NADA, None
+                manual_disarm = arma() is not None
+                if puerta is not None:
+                    puerta.soltar()
+                    puerta.manual_disarm, puerta.a_mano = manual_disarm, manual_disarm
+                poller = sondeo()
+                continue
             rc = mando.canales(mapa)
             if primero and esperar_bajo and not reposo(rc[3]):
                 shm.write([0.0, 0.0, 0.0, reposo.neutro], False, NADA, True, active=True)
@@ -2060,12 +2420,30 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
                     "world": shm.world_connected(),
                     "camera_flying": shm.camera_flying(),
                 })
-            aux_ev = aux_ctrl.poll(mando) if aux_ctrl is not None else None
+            nuevo = aux_vivo.nuevo(ident, mando) if aux_vivo is not None else None
+            if nuevo is not None:
+                antes = arma()
+                aux_ctrl = AuxController(nuevo, initial_mode=aux_ctrl.flight_mode if aux_ctrl is not None else RATE)
+                aux_ctrl.sync_initial(mando)
+                boton, enderezar, view_button = libres()
+                if arma() is None and antes is not None:
+                    manual_disarm = False  # as before there was a button for it: the throttle arms
+                if puerta is not None:
+                    puerta.manual_disarm, puerta.a_mano = manual_disarm, arma() is not None
+                aviso("Botones del mando actualizados: " + (", ".join(sorted(nuevo)) or "ninguno") + ".")
+            menu = shm.menu_open()
+            aux_ev = aux_ctrl.poll(mando, menu) if aux_ctrl is not None else None
             if aux_ev and aux_ev["flight_mode"] is not None and on_flight_mode is not None:
                 on_flight_mode(aux_ev["flight_mode"])
+            if arma() == "press" and puerta is not None and not puerta.abierta and not puerta.mundo and not manual_disarm:
+                manual_disarm = puerta.manual_disarm = True  # out of the camera: the next flight is armed again
 
             pide_arm_btn = (mando.mantenido(arm_boton, PULSACION_ARM) if arm_boton is not None else False) or bool(aux_ev and aux_ev["arm_toggle"])
             arm_sw_flip = aux_ev["arm_switch"] if aux_ev else None
+            estaba = manual_disarm
+            if pide_arm_btn and puerta is not None and not puerta.mundo:
+                pide_arm_btn = False
+                aviso("Armar descartado: entra antes en la cámara del dron.")
             if pide_arm_btn:
                 if puerta is not None:
                     puerta.toggle_manual_arm()
@@ -2088,31 +2466,30 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
                     if puerta is not None:
                         puerta.manual_disarm = True
 
+            if estaba and not manual_disarm:
+                corte = not reposo(rc[3])
             armado = (not manual_disarm) and (puerta is None or puerta.pasa(rc[3]))
-            waiting = puerta is not None and not armado and not manual_disarm
 
             pide_reinicio = terminal.pedido() | mando.mantenido(boton) | bool(aux_ev and aux_ev["respawn"])
             pide_enderezar = mando.mantenido(enderezar, PULSACION_ENDEREZAR) | bool(aux_ev and aux_ev["turtle"])
             pide_set_spawn = bool(aux_ev and aux_ev["set_spawn"])
             pide_cycle_pid = bool(aux_ev and aux_ev["cycle_pid"])
             pide_cycle_osd = bool(aux_ev and aux_ev["cycle_osd"])
+            view_pressed = view_button is not None and mando.mantenido(view_button, PULSACION_ARM)
+            if menu:  # the usual buttons as well: what was pressed there is spent
+                pide_reinicio = pide_enderezar = view_pressed = False
             orden = REINICIAR if primero else NADA
             if primero:
                 pass
             elif pide_arm_btn or arm_sw_flip is not None:
-                orden = CMD_TOGGLE_ARM
-            elif pide_reinicio:
-                if reposo(rc[3]):
-                    orden = REINICIAR
-                aviso("Dron reiniciado." if orden else
-                      f"Reinicio descartado: {reposo.pide} (está al {rc[3]:.0%}) y repite.")
-            elif pide_enderezar:
-                if not armado:
-                    aviso("Enderezar descartado: el dron está desarmado.")
-                elif not reposo(rc[3]):
-                    aviso(f"Enderezar descartado: {reposo.pide} (está al {rc[3]:.0%}) y repite.")
-                else:
-                    orden = ENDEREZAR
+                orden = NADA if manual_disarm else CMD_ARM  # disarmed goes with every message
+            elif pide_reinicio or pide_enderezar:
+                orden = REINICIAR if pide_reinicio else ENDEREZAR
+                corte = corte or not reposo(rc[3])
+                aviso(("Dron reiniciado." if pide_reinicio else "Dron enderezado.") +
+                      (f" El gas sigue cortado: {reposo.pide}." if corte else ""))
+            elif view_pressed:
+                orden = CMD_VIEW
             elif pide_set_spawn:
                 orden = CMD_SET_SPAWN
                 aviso("AUX: custom spawn set.")
@@ -2122,6 +2499,12 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
             elif pide_cycle_osd:
                 orden = CMD_CYCLE_OSD
                 aviso("AUX: cycle OSD profile.")
+
+            if corte and reposo(rc[3]):
+                corte = False
+            if corte:
+                rc = [*rc[:3], reposo.neutro]
+            waiting = corte or (puerta is not None and not armado and not manual_disarm)
 
             now_m = time.monotonic()
             if prev_rc is None or any(abs(a - b) > 1e-4 for a, b in zip(rc, prev_rc)):
@@ -2154,27 +2537,25 @@ def _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
 
 def volar(mando, mapa, perfil, direccion, parar, terminal=None, boton=None,
           enderezar=None, esperar_bajo=False, con_mundo=False, tecla="F7", arm_boton=None,
-          ident=None):
+          ident=None, view_button=None, aux_vivo=None):
     """Vuela hasta que parar() sea cierto o algo falle. Siempre envía /game 0."""
     terminal = terminal or Terminal()
     cuerpo_perfil(perfil), cuerpo_montaje(perfil)  # valida antes de contactar
     camara, reposo = cuerpo_camara(perfil), Reposo(modo_vuelo(perfil))
-    aux_bindings = {}
-    if ident is not None:
-        aux_bindings = parsear_aux(perfil, ident)
-    elif isinstance(perfil.get("aux"), dict) and len(perfil.get("devices", {})) == 1:
-        only_id = next(iter(perfil["devices"]))
-        aux_bindings = parsear_aux(perfil, only_id)
+    aux_bindings = aux_de(perfil, ident, mando)
     aux_ctrl = AuxController(aux_bindings, initial_mode=modo_vuelo(perfil)) if aux_bindings else None
-    on_fm = (lambda m: enviar_modo_vuelo(direccion, m)) if aux_ctrl else None
+    vuelve = getattr(mando, "vuelve", False)
+
+    def on_fm(modo):
+        enviar_modo_vuelo(direccion, modo)
     # El estado inicial del kernel puede ser antiguo: hay que dar tiempo a un informe nuevo.
     fin = time.monotonic() + ASENTAMIENTO
     while time.monotonic() < fin:
         if parar():
             return
-        mando.leer()
+        leer_o_seguir(mando)
         time.sleep(0.01)
-    mando.leer()
+    leer_o_seguir(mando)
     # Con con_mundo no se mira el gas aquí: hay que publicar la pose ya, desarmado.
     esperar_bajo = esperar_bajo and not con_mundo
     if esperar_bajo:
@@ -2200,16 +2581,22 @@ def volar(mando, mapa, perfil, direccion, parar, terminal=None, boton=None,
                       f"con el gas {reposo.donde}.")
             puerta = Puerta(reposo, tecla) if con_mundo else None
             # Lo pulsado antes de volar no cuenta.
-            mando.leer()
+            leer_o_seguir(mando)
             mando.pulsados.clear()
             terminal.pedido()
             shm = ShmRcWriter.try_open()
             if shm is not None:
                 ok = _volar_shm(shm, mando, mapa, reposo, parar, terminal, boton, enderezar,
                                 esperar_bajo, puerta, arm_boton=arm_boton,
-                                aux_ctrl=aux_ctrl, on_flight_mode=on_fm)
+                                aux_ctrl=aux_ctrl, on_flight_mode=on_fm,
+                                view_button=view_button, aux_vivo=aux_vivo, ident=ident)
                 if ok or not puerta:
                     return
+                if vuelve:  # it may be another one by now
+                    eq = mando.equipo
+                    mapa, ident, boton, enderezar = eq.mapa, eq.ident, eq.reinicio, eq.enderezar
+                    aux_bindings = aux_de(eq.perfil, ident, mando)
+                    aux_ctrl = AuxController(aux_bindings, initial_mode=modo_vuelo(perfil)) if aux_bindings else None
                 aviso(f"Desarmado: puente perdido. Reintentando hasta {RECONEXION:g} s.")
                 perdido = True
             if aux_ctrl is not None:
@@ -2236,7 +2623,33 @@ def volar(mando, mapa, perfil, direccion, parar, terminal=None, boton=None,
                 pasos = reloj.pasos(time.monotonic_ns())
                 if not pasos:
                     continue
-                mando.leer()
+                try:
+                    mando.leer()
+                except MandoPerdido as e:
+                    if not vuelve:
+                        raise
+                    limite = time.monotonic() + RECONEXION
+
+                    def latido():
+                        nonlocal limite
+                        try:
+                            cliente.post("/step", f"0 0 0 0 {reposo.neutro:.6f} {NADA}")
+                            limite = time.monotonic() + RECONEXION
+                        except Fallo:
+                            if time.monotonic() > limite:
+                                raise
+                    if not mando.esperar(e, parar, latido):
+                        break
+                    eq = mando.equipo
+                    mapa, ident, boton, enderezar = eq.mapa, eq.ident, eq.reinicio, eq.enderezar
+                    aux_bindings = aux_de(eq.perfil, ident, mando)
+                    aux_ctrl = AuxController(aux_bindings, initial_mode=modo_vuelo(perfil)) if aux_bindings else None
+                    if aux_ctrl is not None:
+                        aux_ctrl.sync_initial(mando)
+                    puerta.soltar()
+                    puerta.manual_disarm = aux_ctrl is not None and aux_ctrl.arms() is not None
+                    reloj = Reloj(time.monotonic_ns())
+                    continue
                 rc = mando.canales(mapa)
                 if primero and esperar_bajo and not reposo(rc[3]):
                     # Se ha movido el gas mientras se conectaba: vuelve a esperar.
@@ -2375,6 +2788,70 @@ def tomar_cerrojo(ruta):
     return fd  # se libera al cerrarlo, también si el proceso muere
 
 
+def _launcher():
+    """launcher/control.py, which knows which controller goes with which axes and buttons."""
+    sys.modules.setdefault("fpvi_pilot", sys.modules[__name__])  # it must not load a second copy of this
+    carpeta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "launcher")
+    if carpeta not in sys.path:
+        sys.path.append(carpeta)
+    import control
+    return control
+
+
+def equipar(a, abrir):
+    """Opens the controller that the arguments ask for."""
+    perfil = cargar_perfil(a.profile)
+    ident, mapa = elegir_dispositivo(perfil, a.device)
+    js_path = a.js
+    if IS_WIN and js_path == "/dev/input/js0":
+        found = windows_controllers()
+        if not found:
+            raise Fallo("No controller detected on Windows")
+        id_low = ident.lower()
+        js_path = next(
+            (ruta for ruta, nombre, _ in found
+             if nombre and (nombre.lower() in id_low or id_low in nombre.lower())),
+            found[0][0],
+        )
+    mando = abrir(js_path)
+    try:
+        mapa = ajustar_ejes(mapa, ident, mando.codigos, a.axes, ruta=js_path)
+        for boton in (a.reset_button, a.right_button, a.arm_button, a.view_button):
+            if None not in (boton, mando.botones) and boton >= mando.botones:
+                raise Fallo(f"El mando no tiene el botón {boton}: "
+                            f"tiene {mando.botones}, numerados desde 0")
+    except Fallo:
+        mando.cerrar()
+        raise
+    aviso(f"{js_path}: {mando.nombre or 'sin nombre'}\nPerfil: {ident}\nEjes jsN: "
+          + ", ".join(f"{n}={m['axis']}" for n, m in zip(CANALES, mapa)))
+    return Equipo(mando, mapa, ident, perfil, a.reset_button, a.right_button, a.view_button, a.arm_button)
+
+
+def enchufable(equipo, analizador, abrir, aux_vivo):
+    """The controller, able to come back or to be another one, chosen as the launcher does."""
+    control = _launcher()
+
+    def montar(conectados):
+        ruta, opciones, avisos = control.preparar_perfil(conectados=conectados,
+                                                         aux=aux_vivo.datos if aux_vivo else None)
+        nuevo = equipar(analizador.parse_args(["--profile", str(ruta), *opciones]), abrir)
+        try:
+            # Its first readings may be old, as at the start.
+            fin = time.monotonic() + ASENTAMIENTO
+            while time.monotonic() < fin:
+                nuevo.mando.leer()
+                time.sleep(0.01)
+            nuevo.mando.canales(nuevo.mapa)
+        except Fallo:
+            nuevo.mando.cerrar()
+            raise
+        for texto in avisos:
+            aviso(texto)
+        return nuevo
+    return MandoEnchufable(equipo, control.mandos, montar)
+
+
 def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cerrojo=None):
     p = argparse.ArgumentParser(description="Vuela FPVI en segundo plano desde una emisora o mando.")
     p.add_argument("--js", default="/dev/input/js0", metavar="RUTA",
@@ -2390,6 +2867,7 @@ def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cer
     p.add_argument("--right-button", type=_boton, metavar="N",
                    help=f"botón de jsN, desde 0, que endereza el dron al mantenerlo "
                         f"{PULSACION_ENDEREZAR:g} s con el gas abajo (por defecto, ninguno)")
+    p.add_argument("--view-button", type=_boton, metavar="N", help="joystick button to switch camera view")
     p.add_argument("--arm-button", type=_boton, metavar="N",
                    help="joystick button index (0..255) that toggles manual arm/disarm (command=7)")
     p.add_argument("--wait-low", action="store_true",
@@ -2400,7 +2878,14 @@ def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cer
                         f"y tras {GAS_MANTENIDO:g} s de gas abajo; si se pierde, vuelve a esperar")
     p.add_argument("--camera-key", default="F7", metavar="TECLA",
                    help="tecla que se muestra en el aviso de espera al juego (por defecto, F7)")
+    p.add_argument("--hot-plug", action="store_true",
+                   help="with --gate-world: wait for the controller if it is unplugged, and take it or another "
+                        "one as the launcher would, instead of ending")
     a = p.parse_args(argv)
+    if a.hot_plug and not a.gate_world:
+        p.error("--hot-plug needs --gate-world")
+    if a.view_button is not None and a.view_button in (a.reset_button, a.right_button, a.arm_button):
+        p.error("--view-button must be distinct from the other buttons")
     if a.right_button is not None and a.right_button == a.reset_button:
         p.error("--right-button y --reset-button deben ser botones distintos")
     if a.arm_button is not None and a.arm_button in (a.reset_button, a.right_button):
@@ -2425,32 +2910,18 @@ def main(argv=None, *, abrir=Mando.abrir, direccion=SERVIDOR, terminal=None, cer
         previos[signal.SIGTTIN] = signal.signal(signal.SIGTTIN, signal.SIG_IGN)
     mando = fd_cerrojo = None
     try:
-        perfil = cargar_perfil(a.profile)
-        ident, mapa = elegir_dispositivo(perfil, a.device)
-        js_path = a.js
-        if IS_WIN and js_path == "/dev/input/js0":
-            found = windows_controllers()
-            if not found:
-                raise Fallo("No controller detected on Windows")
-            id_low = ident.lower()
-            picked = next(
-                (ruta for ruta, nombre, _ in found
-                 if nombre and (nombre.lower() in id_low or id_low in nombre.lower())),
-                found[0][0],
-            )
-            js_path = picked
-        mando = abrir(js_path)
-        mapa = ajustar_ejes(mapa, ident, mando.codigos, a.axes, ruta=js_path)
-        for boton in (a.reset_button, a.right_button, a.arm_button):
-            if None not in (boton, mando.botones) and boton >= mando.botones:
-                raise Fallo(f"El mando no tiene el botón {boton}: "
-                            f"tiene {mando.botones}, numerados desde 0")
-        aviso(f"{js_path}: {mando.nombre or 'sin nombre'}\nPerfil: {ident}\nEjes jsN: "
-              + ", ".join(f"{n}={m['axis']}" for n, m in zip(CANALES, mapa)))
+        equipo = equipar(a, abrir)
+        mando = equipo.mando
         if cerrojo:
             fd_cerrojo = tomar_cerrojo(cerrojo)
-        volar(mando, mapa, perfil, direccion, lambda: detener, terminal, a.reset_button,
-              a.right_button, a.wait_low, a.gate_world, a.camera_key, a.arm_button, ident=ident)
+        carpeta, nombre = os.path.split(os.path.abspath(a.profile))
+        junto = os.path.join(carpeta, "launcher-aux.json") if nombre == "launcher-active.json" else None
+        aux_vivo = AuxVivo(junto) if junto else None
+        if a.hot_plug:
+            mando = enchufable(equipo, p, abrir, aux_vivo)
+        volar(mando, equipo.mapa, equipo.perfil, direccion, lambda: detener, terminal, a.reset_button,
+              a.right_button, a.wait_low, a.gate_world, a.camera_key, a.arm_button, ident=equipo.ident,
+              view_button=a.view_button, aux_vivo=aux_vivo)
         aviso("Vuelo terminado.")
         return 0
     except Fallo as e:

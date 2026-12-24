@@ -2,6 +2,18 @@
 const es=localStorage.getItem('fpvi-lang')==='es', L=(en,spanish)=>es?spanish:en;
 document.documentElement.lang=es?'es':'en';
 const factory={massG:315,cells:4,capacityMah:1300,kv:2500,diameterIn:5.1,pitchIn:4.6,blades:3};
+// Whoop to 13 inch lifter, as include/fpv/craft.hpp and pilot/fpvi_pilot.py.
+const CRAFT_LIMITS={massG:[15,12000],cells:[1,12],capacityMah:[100,30000],kv:[100,40000],diameterIn:[1,14],pitchIn:[.5,13],blades:[2,6]};
+// What a slider covers: the usual 3 to 7 inch span, or half to twice the value of a craft outside it.
+const CRAFT_USUAL={massG:[150,1200],cells:[2,6],capacityMah:[450,6000],kv:[1000,3500],diameterIn:[3,7],pitchIn:[2,6],blades:[2,4]};
+function craftRange(k,value){
+  const [a,b]=CRAFT_USUAL[k],[lo,hi]=CRAFT_LIMITS[k];
+  if(value>=a&&value<=b)return [a,b];
+  if(k==='blades')return [lo,hi];
+  if(k==='cells')return [Math.max(lo,value-2),Math.min(hi,value+4)];
+  const round=v=>k==='diameterIn'||k==='pitchIn'?Math.round(v*10)/10:Math.round(v);
+  return [Math.max(lo,round(value/2)),Math.min(hi,round(value*2))];
+}
 if(location.port==='8765')fetch('/launcher/locale',{method:'POST',headers:{'X-FPVI-Client':'hangar'},body:es?'es':'en'}).catch(()=>{});
 const partIds=['battery','esc','motor','prop','frame'];
 const craftValues=()=>{
@@ -9,7 +21,10 @@ const craftValues=()=>{
   return c.modelId||c.parts?[...base,c.modelId||0,...partIds.map(k=>c.parts?.[k]||0)]:base;
 };
 const is3D=(mode=profile.flightMode)=>mode===3;
-const axisColors=['#ff79a7','#63f3dc','#ffd27e'];
+// Colours live in style.css; a canvas or an SVG needs their value.
+const cssColour=name=>getComputedStyle(document.documentElement).getPropertyValue('--'+name).trim();
+const channelColors=['roll','pitch','yaw','throttle'].map(cssColour);
+const axisColors=channelColors.slice(0,3);
 
 let activeDrone3D=null;
 let ratesRafId=0;
@@ -18,7 +33,7 @@ window.destroyDrone3D=()=>{
 };
 window.updateDrone3D=(telemetry)=>{
   if(activeDrone3D){
-    activeDrone3D.update({craft:profile.craft,camera:profile.camera||{fov:110,tilt:10},telemetry});
+    activeDrone3D.update({craft:profile.craft,look:craftLook(),camera:profile.camera||{fov:110,tilt:10},telemetry});
   }
   const badge=$('d3dLiveBadge');
   if(badge){
@@ -38,8 +53,8 @@ window.stopRatesLoop=()=>{
 
 function spec(){
   const d=profile.craft;
-  $('build').textContent='FPVI   /   '+d.massG+' g   ·   '+d.cells+'S   ·   '+d.kv+' KV';
-  $('modeTag').textContent=modeNames[profile.flightMode||0].toUpperCase()+'　 /　400 Hz';
+  $('build').textContent=d.massG+' g · '+d.cells+'S · '+d.kv+' KV';
+  $('modeTag').textContent=modeNames[profile.flightMode||0].toUpperCase();
   if(typeof updateTelemetryBar==='function')updateTelemetryBar();
 }
 
@@ -56,40 +71,116 @@ function slider(label,value,min,max,step,unit,apply,id){
   return el;
 }
 
+// The catalog entry of a craft, once the catalog has arrived.
+function craftModel(c=profile.craft){
+  return typeof inventory==='undefined'||!inventory?null:inventory.models.find(m=>m.id===(c.modelId||25))||null;
+}
+// What a craft looks like. The bridge knows it for the one in flight; until its answer matches the
+// numbers here, the catalog entry with the pilot's prop and pack is close enough. Null: only numbers.
+function craftLook(c=profile.craft){
+  const live=window.liveState,same=['diameterIn','blades','cells','capacityMah'];
+  if(live?.look&&live.craft&&same.every(k=>Math.abs(live.craft[k]-c[k])<1e-3)&&(live.craft.modelId||25)===(c.modelId||25))return live.look;
+  const m=craftModel(c);
+  if(!m?.look)return null;
+  const grow=Math.cbrt(c.cells*c.capacityMah/(m.craft.cells*m.craft.capacityMah))||1;
+  return {...m.look,propDiameter:c.diameterIn*25.4,blades:c.blades,battery:m.look.battery.map(v=>v*grow)};
+}
+function craftTitle(m){return m?.name?m.name[es?1:0]:'FPVI · '+String(m?.id||25).padStart(3,'0')}
+
+// Static thrust of one motor with this prop, only good to compare two sets of numbers.
+function thrustScale(c){return Math.pow(c.diameterIn,3)*Math.pow(c.pitchIn,.55)*Math.pow(c.blades,.25)*Math.pow(c.kv*c.cells,2)}
+
 function estimateCraftMetrics(c){
   const vMax=4.2*c.cells;
   const vNom=3.85*c.cells;
   const diamM=c.diameterIn*0.0254;
   const areaM2=4*Math.PI*(diamM*0.5)**2;
   const diskLoading=c.massG/(areaM2*100); // g / dm^2
+  const m=craftModel(c);
+  if(m?.figures){
+    // The simulator has measured this craft; other numbers scale from there.
+    const tw=m.figures.tw*(thrustScale(c)/c.massG)/(thrustScale(m.craft)/m.craft.massG);
+    const same=Object.keys(m.craft).every(k=>m.craft[k]===c[k])&&(!c.parts||Object.keys(m.parts).every(k=>(c.parts[k]||m.parts[k])===m.parts[k]));
+    const hover=m.figures.hover*Math.sqrt(m.figures.tw/Math.max(tw,.1));
+    return {vMax,tw,diskLoading,hoverPct:Math.max(3,Math.min(100,Math.round(hover*100))),
+      topKmh:same?m.figures.topKmh:undefined,minutes:same?m.figures.minutes:undefined};
+  }
   // Empirical quad static thrust estimate per motor in grams (scales with D^3 * pitch^0.6 * blades^0.25 * rpm^2).
   const rpmEst=Math.min(52000,c.kv*vNom*0.72);
   const propFactor=Math.pow(c.diameterIn/5.1,3)*Math.pow(c.pitchIn/4.6,0.55)*Math.pow(c.blades/3,0.25);
-  const motorThrustG=Math.max(15,Math.min(3500,980*propFactor*Math.pow(rpmEst/27500,2)));
+  const motorThrustG=Math.max(5,Math.min(9000,980*propFactor*Math.pow(rpmEst/27500,2)));
   const totalThrustG=motorThrustG*4;
   const tw=totalThrustG/Math.max(10,c.massG);
   const hoverPct=Math.max(8,Math.min(85,Math.round(Math.sqrt(1/Math.max(0.25,tw))*100)));
   return {vMax,tw,diskLoading,hoverPct};
 }
 
+// --- PIDs, rates, tilt and idle belong to each size --------------------------------------------
+// The size craft bring a tune of their own. What the pilot had is kept and comes back with an older
+// craft, and changes made on a size craft are remembered for it.
+const cloned=v=>JSON.parse(JSON.stringify(v));
+const tuneKey=c=>{const m=craftModel(c);return m?.tune?String(m.id):'own'};
+function currentTune(){
+  const t={};
+  for(const k of ['pid','pidProfiles','pidProfile','pidBase','pidMasters','tuned','rates','rateType','rateProfile','rateProfiles','throttleMid','throttleExpo'])
+    if(profile[k]!==undefined)t[k]=cloned(profile[k]);
+  t.tilt=profile.camera?.tilt??10;
+  t.idle=profile.feel?.idle??DEFAULT_FEEL.idle;
+  return t;
+}
+// Three PID profiles from the measured one: as it is, sharper, softer.
+function sizePidProfiles(tune){
+  const scale=(k,ff)=>tune.pid.map(r=>r.map((v,i)=>Math.max(0,Math.min(255,Math.round(v*(i===4?ff:i===1?1:k))))));
+  return [scale(1,1),scale(1.12,1.25),scale(.8,.7)];
+}
+function defaultPidProfiles(){
+  const m=craftModel();
+  return m?.tune?sizePidProfiles(m.tune):DEFAULT_PID_PROFILES.map(p=>p.map(r=>r.slice()));
+}
+function sizeTune(tune){
+  const pidProfiles=sizePidProfiles(tune),rateProfiles=cloned(DEFAULT_RATE_PROFILES);
+  rateProfiles[0]={rateType:0,rates:cloned(tune.rates),throttleMid:50,throttleExpo:0};
+  return {pid:cloned(pidProfiles[0]),pidBase:cloned(pidProfiles[0]),pidProfiles,pidProfile:0,pidMasters:{...DEFAULT_MASTERS},tuned:true,
+    rates:cloned(tune.rates),rateType:0,rateProfile:0,rateProfiles,throttleMid:50,throttleExpo:0,tilt:tune.tilt,idle:tune.idle};
+}
+// The only way to change craft: numbers, parts and the tune that goes with them. model: a catalog
+// entry, or null for the stock numbers without a choice of parts.
+function selectCraft(craft,model){
+  const from=tuneKey(profile.craft),emulate=!!profile.craft.emulate;
+  const before=currentTune();
+  profile.craft=model?{...factory,...craft,modelId:model.id,parts:{...model.parts},emulate}:{...factory,...craft};
+  const to=tuneKey(profile.craft);
+  if(from!==to){
+    profile.tunes={...profile.tunes,[from]:before};
+    const next=profile.tunes[to]||(model?.tune?sizeTune(model.tune):null);
+    if(next){
+      const {tilt,idle,...rest}=cloned(next);
+      Object.assign(profile,rest);
+      profile.camera={...(profile.camera||{fov:110,hud:true,cross:true}),tilt};
+      profile.feel={...DEFAULT_FEEL,...profile.feel,idle,throttleMid:rest.throttleMid??50,throttleExpo:rest.throttleExpo??0};
+    }
+  }
+  persist();
+}
+
 function workshop(){
   window.destroyDrone3D();
   const categories=[
-    [L('Frame','Chasis'),L('All-up weight, including the pack','Peso total con batería'),[['massG',L('Weight','Peso'),150,1200,1,'g']]],
-    [L('Battery','Batería'),L('Pack voltage and capacity','Voltaje y capacidad'),[['cells',L('Cells','Celdas'),2,6,1,'S'],['capacityMah',L('Capacity','Capacidad'),450,6000,1,'mAh']]],
-    [L('Motors','Motores'),L('Four matched motors','Cuatro motores iguales'),[['kv',L('Motor speed','Constante'),1000,3500,1,'KV']]],
-    [L('Propellers','Hélices'),L('Geometry for all four rotors','Geometría de los cuatro rotores'),[['diameterIn',L('Diameter','Diámetro'),3,7,.1,'in'],['pitchIn',L('Pitch','Paso'),2,6,.1,'in'],['blades',L('Blades','Palas'),2,4,1,'×']]]
+    [L('Frame','Chasis'),L('All-up weight, including the pack','Peso total con batería'),[['massG',L('Weight','Peso'),1,'g']]],
+    [L('Battery','Batería'),L('Pack voltage and capacity','Voltaje y capacidad'),[['cells',L('Cells','Celdas'),1,'S'],['capacityMah',L('Capacity','Capacidad'),1,'mAh']]],
+    [L('Motors','Motores'),L('Four matched motors','Cuatro motores iguales'),[['kv',L('Motor speed','Constante'),1,'KV']]],
+    [L('Propellers','Hélices'),L('Geometry for all four rotors','Geometría de los cuatro rotores'),[['diameterIn',L('Diameter','Diámetro'),.1,'in'],['pitchIn',L('Pitch','Paso'),.1,'in'],['blades',L('Blades','Palas'),1,'×']]]
   ];
   $('panel').innerHTML=
     '<div class="garage">'+
       '<div class="garageInfo">'+
-        '<div class="kicker">'+L('AIRFRAME LIBRARY','BIBLIOTECA DE DRONES')+'</div>'+
-        '<div class="garageTitleRow"><h3 id="craftName">FPVI · 025</h3><span class="buildBadge">'+L('CUSTOM BUILD','MONTAJE PERSONALIZADO')+'</span></div>'+
+        '<div class="garageTitleRow"><h3 id="craftName">FPVI · 025</h3><span class="buildBadge">'+L('Custom build','Montaje propio')+'</span></div>'+
+        '<div id="craftUse"></div>'+
         '<div id="catalogState" role="status">'+L('Manual tuning active','Ajuste manual activo')+'</div>'+
       '</div>'+
       '<div class="garageActions">'+
-        '<button id="stock" type="button">↺ '+L('Restore stock','Restaurar de serie')+'</button>'+
-        '<button id="browse" type="button" class="primary" disabled>'+L('Change drone','Cambiar dron')+'　↗</button>'+
+        '<button id="stock" type="button">'+L('Restore stock','Restaurar de serie')+'</button>'+
+        '<button id="browse" type="button" class="primary" disabled>'+L('Change drone','Cambiar dron')+'</button>'+
       '</div>'+
     '</div>'+
     '<div class="bench">'+
@@ -109,8 +200,8 @@ function workshop(){
     '</div>'+
     '<div class="feelCard" id="feelCard">'+
       '<div class="feelHead">'+
-        '<div><span class="kicker">'+L('AERO, FEEL & WIND','AERODINÁMICA, TACTO Y VIENTO')+'</span><h3>'+L('Reference Feel Workbench','Banco de tacto de referencia')+'</h3><small>'+L('Tune aero, thrust, idle and live wind vector without touching stock defaults.','Ajusta aerodinámica, empuje, ralentí y viento en vivo sin alterar los valores base.')+'</small></div>'+
-        '<button type="button" id="resetFeel">↺ '+L('Reset Feel to 1:1 Stock','Restaurar tacto 1:1')+'</button>'+
+        '<div><h3>'+L('Aero, feel and wind','Aerodinámica, tacto y viento')+'</h3><small>'+L('Tune aero, thrust, idle and live wind vector without touching stock defaults.','Ajusta aerodinámica, empuje, ralentí y viento en vivo sin alterar los valores base.')+'</small></div>'+
+        '<button type="button" id="resetFeel">'+L('Reset Feel to 1:1 Stock','Restaurar tacto 1:1')+'</button>'+
       '</div>'+
       '<div class="feelGrid">'+
         '<div class="feelSliders" id="feelSliders"></div>'+
@@ -129,6 +220,7 @@ function workshop(){
   if(window.Drone3D){
     activeDrone3D=window.Drone3D.create($('drone3dCanvas'),{
       craft:c,
+      look:craftLook(c),
       camera:profile.camera||{fov:110,tilt:10},
       autoOrbit:true,
       showFov:true
@@ -158,14 +250,22 @@ function workshop(){
       L('T/W ','Empuje/Peso ')+m.tw.toFixed(1)+':1',
       L('Disk ','Carga ')+m.diskLoading.toFixed(1)+' g/dm²',
       L('Hover ~','Estacionario ~')+m.hoverPct+'%',
-      c.diameterIn+'×'+c.pitchIn+'×'+c.blades
+      c.diameterIn+'×'+c.pitchIn+'×'+c.blades,
+      ...(m.topKmh?[L('Top ~','Máxima ~')+m.topKmh+' km/h']:[]),
+      ...(m.minutes?[L('Hover ','Vuelo ')+m.minutes+' min']:[])
     ].map(x=>'<b>'+x+'</b>').join('');
-    activeDrone3D?.update({craft:c,camera:profile.camera||{fov:110,tilt:10}});
+    activeDrone3D?.update({craft:c,look:craftLook(c),camera:profile.camera||{fov:110,tilt:10}});
   }
 
   categories.forEach(([title,desc,fields],i)=>{
     const box=document.createElement('section');box.innerHTML='<div class="partHead"><b>0'+(i+1)+'　'+title+'</b><small>'+desc+'</small></div>';
-    fields.forEach(([k,label,min,max,step,unit])=>box.append(slider(label,c[k],min,max,step,unit,v=>{c[k]=v;refresh();persist()},k)));
+    fields.forEach(([k,label,step,unit])=>{
+      const [min,max]=craftRange(k,c[k]),fits=Number.isInteger(+(c[k]/step).toFixed(6));
+      const row=slider(label,c[k],min,max,fits?step:'any',unit,v=>{c[k]=v;refresh();persist()},k);
+      // The number box takes any craft; the slider stays around this one.
+      const n=row.querySelector('[type=number]');[n.min,n.max]=CRAFT_LIMITS[k];
+      box.append(row);
+    });
     if(i===1){
       const line=document.createElement('label');
       line.className='batteryToggle';
@@ -176,7 +276,7 @@ function workshop(){
     }
     $('parts').append(box);
   });
-  $('stock').onclick=()=>{profile.craft={...factory};persist();workshop()};
+  $('stock').onclick=()=>{selectCraft({},null);workshop()};
   // Aero, Feel & Wind workbench
   const feel=profile.feel??={...DEFAULT_FEEL};
   const wind=profile.wind??={...DEFAULT_WIND};
@@ -200,19 +300,19 @@ function workshop(){
     const rLen=spd>0.05?18+32*(spd/25):0;
     const x2=70+Math.cos(rad)*rLen,y2=70+Math.sin(rad)*rLen;
     const x1=70-Math.cos(rad)*(rLen*0.35),y1=70-Math.sin(rad)*(rLen*0.35);
-    const arrowColor=spd>12?'#ff79a7':spd>4?'#ffd27e':'#5ff4de';
+    const arrowColor=spd>12?'var(--bad)':spd>4?'var(--warn)':'var(--text)';
     svg.innerHTML=
       '<defs><marker id="windArrowHead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="'+arrowColor+'"/></marker></defs>'+
-      '<circle cx="70" cy="70" r="56" fill="#0d1020" stroke="#2c304c" stroke-width="1.5"/>'+
-      '<circle cx="70" cy="70" r="36" fill="none" stroke="#22253c" stroke-dasharray="3 3"/>'+
-      '<line x1="70" y1="16" x2="70" y2="24" stroke="#5ff4de" stroke-width="2"/>'+
-      '<line x1="70" y1="116" x2="70" y2="124" stroke="#3c4060" stroke-width="1.5"/>'+
-      '<line x1="16" y1="70" x2="24" y2="70" stroke="#3c4060" stroke-width="1.5"/>'+
-      '<line x1="116" y1="70" x2="124" y2="70" stroke="#3c4060" stroke-width="1.5"/>'+
-      '<text x="70" y="12" text-anchor="middle" fill="#5ff4de" font-size="10" font-family="monospace" font-weight="700">N</text>'+
-      '<text x="131" y="73" text-anchor="middle" fill="#8f94b6" font-size="9.5" font-family="monospace">E</text>'+
-      '<text x="70" y="135" text-anchor="middle" fill="#8f94b6" font-size="9.5" font-family="monospace">S</text>'+
-      '<text x="9" y="73" text-anchor="middle" fill="#8f94b6" font-size="9.5" font-family="monospace">W</text>'+
+      '<circle cx="70" cy="70" r="56" fill="var(--s1)" stroke="var(--line2)" stroke-width="1.5"/>'+
+      '<circle cx="70" cy="70" r="36" fill="none" stroke="var(--line)" stroke-dasharray="3 3"/>'+
+      '<line x1="70" y1="16" x2="70" y2="24" stroke="var(--text)" stroke-width="2"/>'+
+      '<line x1="70" y1="116" x2="70" y2="124" stroke="var(--line2)" stroke-width="1.5"/>'+
+      '<line x1="16" y1="70" x2="24" y2="70" stroke="var(--line2)" stroke-width="1.5"/>'+
+      '<line x1="116" y1="70" x2="124" y2="70" stroke="var(--line2)" stroke-width="1.5"/>'+
+      '<text x="70" y="12" text-anchor="middle" fill="var(--text)" font-size="10" font-family="inherit" font-weight="700">N</text>'+
+      '<text x="131" y="73" text-anchor="middle" fill="var(--dim)" font-size="9.5" font-family="inherit">E</text>'+
+      '<text x="70" y="135" text-anchor="middle" fill="var(--dim)" font-size="9.5" font-family="inherit">S</text>'+
+      '<text x="9" y="73" text-anchor="middle" fill="var(--dim)" font-size="9.5" font-family="inherit">W</text>'+
       (rLen>0?'<line x1="'+x1.toFixed(1)+'" y1="'+y1.toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+y2.toFixed(1)+'" stroke="'+arrowColor+'" stroke-width="3" stroke-linecap="round" marker-end="url(#windArrowHead)"/>':'')+
       '<circle cx="70" cy="70" r="3.5" fill="'+arrowColor+'"/>';
     const lbl=$('windDirLabel');
@@ -243,7 +343,15 @@ function workshop(){
   };
   drawWindCompass();
   refresh();
+  window.refreshCraftStats=refresh;
+  mountSection('gameplayPanel',window.mountGameplay);
   inventoryPanel();
+}
+
+// Panels that live in their own files, appended to the current tab.
+function mountSection(id,mount){
+  if(!mount)return;
+  const el=document.createElement('section');el.id=id;$('panel').append(el);mount(el);
 }
 
 function catalogLimits(own){
@@ -360,10 +468,6 @@ function evalRateDps(type,[r0,r1,r2],xAbs){
   return Math.min(MAX,Math.max(0,rate));
 }
 
-function calcRateSpeed(row,xAbs){
-  return evalRateDps(profile.rateType|0,row,xAbs);
-}
-
 // Convert a single axis's [r0,r1,r2] between rate models while keeping peak & centre deg/s sensible.
 function convertRateRow(oldType,newType,row){
   if(oldType===newType)return row.slice();
@@ -464,7 +568,7 @@ function readLiveSticks(){
       };
       const out=[0,1,2].map(normAxis);
       const thr=pad.axes.length>=4&&map[3]?Math.max(0,Math.min(1,(normAxis(3)+1)*0.5)):0;
-      return {rc:out,thr,source:L('RADIO LIVE','EMISORA EN VIVO')};
+      return {rc:out,thr,source:L('Radio live','Emisora en vivo')};
     }
   }
   // Priority 2: GET /live rc stream when pilot active
@@ -473,7 +577,7 @@ function readLiveSticks(){
     return {
       rc:[0,1,2].map(i=>Math.max(-1,Math.min(1,Number(window.liveState.rc[i])||0))),
       thr,
-      source:window.liveState.shmRc?L('PILOT SHM LIVE','PILOTO SHM EN VIVO'):L('BRIDGE LIVE','PUENTE EN VIVO')
+      source:window.liveState.shmRc?L('Pilot live','Piloto en vivo'):L('Simulator live','Simulador en vivo')
     };
   }
   return {rc:[0,0,0],thr:0,source:L('IDLE · Connect radio or fly','EN REPOSO · Conecta emisora')};
@@ -503,26 +607,26 @@ function pidTuning(axis=0){
       '<div class="seg" role="group" aria-label="'+L('Active axis','Eje activo')+'">'+
         names.slice(0,3).map((n,i)=>'<button type="button" data-axis="'+i+'" aria-pressed="'+(i===axis)+'" style="--accent:'+axisColors[i]+'">'+n+'</button>').join('')+
       '</div>'+
-      '<button type="button" id="stock">↺ '+L('Reset profile','Restaurar perfil')+'</button>'+
+      '<button type="button" id="stock">'+L('Reset profile','Restaurar perfil')+'</button>'+
     '</div>'+
     '<div class="pidMasterCard">'+
-      '<div class="line"><span class="kicker">'+L('MASTER SLIDERS','AJUSTES MAESTROS')+'</span><small>'+L('Scale all 3 axes cleanly from baseline','Escala los 3 ejes desde la base')+'</small></div>'+
+      '<div class="line"><span class="kicker">'+L('Master sliders','Ajustes maestros')+'</span><small>'+L('Scale all 3 axes cleanly from baseline','Escala los 3 ejes desde la base')+'</small></div>'+
       '<div class="pidMastersGrid" id="pidMasters"></div>'+
     '</div>'+
     '<div class="pidLayout">'+
       '<div class="pidMatrixCard">'+
-        '<div class="pidMatrixHead"><span>'+L('AXIS','EJE')+'</span>'+termDefs.map(([k,,desc])=>'<span>'+k+'<br><small style="font-weight:500;letter-spacing:0">'+desc+'</small></span>').join('')+'</div>'+
+        '<div class="pidMatrixHead"><span>'+L('Axis','Eje')+'</span>'+termDefs.map(([k,,desc])=>'<span>'+k+'<br><small style="font-weight:500;letter-spacing:0">'+desc+'</small></span>').join('')+'</div>'+
         '<div id="pidMatrix"></div>'+
         '<div id="legend"></div>'+
       '</div>'+
       '<div class="pidStepCard">'+
-        '<div class="line"><span class="kicker">'+L('STEP-RESPONSE PREVIEW','RESPUESTA AL ESCALÓN')+'</span><small>0 → 600 ms</small></div>'+
+        '<div class="line"><span class="kicker">'+L('Step response preview','Respuesta al escalón')+'</span><small>0 → 600 ms</small></div>'+
         '<svg id="stepResponseSvg" viewBox="0 0 420 220" aria-label="'+L('PID Step Response','Respuesta al escalón PID')+'"></svg>'+
         '<div class="pidStepMeta" id="stepMeta"></div>'+
       '</div>'+
     '</div>'+
     '<div class="pidDampingCard">'+
-      '<div class="line"><span class="kicker">'+L('DYNAMIC DAMPING','AMORTIGUACIÓN DINÁMICA')+'</span><button type="button" id="resetDamping" class="ghostBtn">↺ '+L('Stock','Serie')+'</button></div>'+
+      '<div class="line"><span class="kicker">'+L('Dynamic damping','Amortiguación dinámica')+'</span><button type="button" id="resetDamping" class="ghostBtn">'+L('Stock','Serie')+'</button></div>'+
       '<div class="pidDampingGrid" id="pidDamping"></div>'+
     '</div>'+
     '<p class="hint">'+L('Active axis row exposes direct P/I/D/D_min/FF sliders. Edits hot-sync live to the 400 Hz flight controller without resetting the drone.','La fila activa controla P/I/D/D_min/FF. Los cambios se sincronizan en vivo a 400 Hz sin reiniciar el dron.')+'</p>';
@@ -624,11 +728,11 @@ function pidTuning(axis=0){
     const toX=t=>X0+(t/0.6)*W;
     const toY=y=>Y0-(y/1.4)*H;
     const results=profile.pid.map((r,i)=>computeStepResponse(r,i===2));
-    const grid=[0,0.5,1.0,1.25].map(v=>'<line x1="'+X0+'" y1="'+toY(v).toFixed(1)+'" x2="'+(X0+W)+'" y2="'+toY(v).toFixed(1)+'" stroke="'+(v===1?'#5ff4de66':'#282b42')+'" stroke-dasharray="'+(v===1?'5 4':'none')+'"/>'+
-      '<text x="4" y="'+(toY(v)+4).toFixed(1)+'" fill="#8c91b0" font-size="10" font-family="monospace">'+v.toFixed(1)+'</text>').join('');
+    const grid=[0,0.5,1.0,1.25].map(v=>'<line x1="'+X0+'" y1="'+toY(v).toFixed(1)+'" x2="'+(X0+W)+'" y2="'+toY(v).toFixed(1)+'" stroke="'+(v===1?'var(--line2)':'var(--line)')+'" stroke-dasharray="'+(v===1?'5 4':'none')+'"/>'+
+      '<text x="4" y="'+(toY(v)+4).toFixed(1)+'" fill="var(--dim)" font-size="10" font-family="inherit">'+v.toFixed(1)+'</text>').join('');
     const timeLabels=[0,0.2,0.4,0.6].map(t=>{
       const anchor=t===0?'start':t===0.6?'end':'middle';
-      return '<text x="'+toX(t).toFixed(1)+'" y="210" text-anchor="'+anchor+'" fill="#8c91b0" font-size="10" font-family="monospace">'+Math.round(t*1000)+'ms</text>';
+      return '<text x="'+toX(t).toFixed(1)+'" y="210" text-anchor="'+anchor+'" fill="var(--dim)" font-size="10" font-family="inherit">'+Math.round(t*1000)+'ms</text>';
     }).join('');
     const curves=results.map((res,i)=>'<polyline fill="none" stroke="'+axisColors[i]+'" stroke-width="'+(i===axis?3:1.8)+'" opacity="'+(i===axis?1:0.55)+'" points="'+res.pts.map(([t,y])=>toX(t).toFixed(1)+','+toY(y).toFixed(1)).join(' ')+'"/>').join('');
     svg.innerHTML=grid+timeLabels+curves;
@@ -652,7 +756,7 @@ function pidTuning(axis=0){
     pidTuning(axis);
   });
   $('stock').onclick=()=>{
-    const def=(DEFAULT_PID_PROFILES[profile.pidProfile|0]||STOCK_PID).map(r=>r.slice());
+    const def=(defaultPidProfiles()[profile.pidProfile|0]||STOCK_PID).map(r=>r.slice());
     profile.pid=def;
     profile.pidBase=def.map(r=>r.slice());
     profile.pidProfiles[profile.pidProfile|0]=def.map(r=>r.slice());
@@ -679,11 +783,12 @@ function pidTuning(axis=0){
   };
   updateLegend();
   renderStep();
+  mountSection('betaflightPanel',window.mountBetaflightImport);
 }
 
 function ratesTuning(axis=0){
   window.stopRatesLoop();
-  const rateAxisColors=['#ff5d9e','#5ff4de','#ffbe55'];
+  const rateAxisColors=axisColors;
   const rType=Math.max(0,Math.min(4,profile.rateType|0));
   profile.rateType=rType;
   const slotIdx=Math.max(0,Math.min(2,profile.rateProfile|0));
@@ -736,7 +841,7 @@ function ratesTuning(axis=0){
         '<div class="seg ratesAxisSeg" role="group" aria-label="'+L('Active axis','Eje activo')+'">'+
           [0,1,2].map(i=>'<button type="button" data-axis="'+i+'" aria-pressed="'+(i===activeAxis)+'" style="--accent:'+rateAxisColors[i]+'">'+names[i]+'</button>').join('')+
         '</div>'+
-        '<button type="button" id="stock">↺ '+L('Reset','Restaurar')+'</button>'+
+        '<button type="button" id="stock">'+L('Reset','Restaurar')+'</button>'+
       '</div>'+
     '</div>'+
     '<div class="ratesPresetBar">'+
@@ -748,20 +853,20 @@ function ratesTuning(axis=0){
     '<div class="ratesStudioGrid">'+
       '<div class="ratesMatrixCard">'+
         '<div class="ratesCardHead">'+
-          '<span class="kicker">'+L('ALL-AXES RATE MATRIX','MATRIZ DE RATES EN LOS 3 EJES')+'</span>'+
+          '<span class="kicker">'+L('Rates of the three axes','Rates de los tres ejes')+'</span>'+
           '<label class="ratesLinkToggle"><input type="checkbox" id="linkRollPitch"> <span>'+L('Link Roll & Pitch','Enlazar R+P')+'</span></label>'+
         '</div>'+
         '<div class="ratesMatrixHead">'+
-          '<span>'+L('AXIS','EJE')+'</span>'+
+          '<span>'+L('Axis','Eje')+'</span>'+
           model.defs.map(([k,,,,unit,desc])=>'<span>'+k+'<small>'+desc()+' · '+unit+'</small></span>').join('')+
-          '<span>'+L('PEAK / 360°','MÁX / 360°')+'</span>'+
+          '<span>'+L('Peak / 360°','Máx / 360°')+'</span>'+
         '</div>'+
         '<div id="ratesMatrix"></div>'+
         '<div class="ratesZonesStrip" id="ratesZonesStrip"></div>'+
       '</div>'+
       '<div class="ratesGraphCard">'+
         '<div class="ratesCardHead">'+
-          '<span class="kicker">'+L('LIVE RATE CURVE · 60 FPS','CURVA EN VIVO · 60 FPS')+'</span>'+
+          '<span class="kicker">'+L('Live rate curve','Curva en vivo')+'</span>'+
           '<div class="ratesGraphTools">'+
             '<span class="ratesSourceTag" id="ratesSourceTag"></span>'+
             '<div class="seg ratesViewSeg" role="group" aria-label="'+L('Curve view','Vista de curva')+'">'+
@@ -781,8 +886,8 @@ function ratesTuning(axis=0){
     '</div>'+
     '<div class="ratesThrottleCard">'+
       '<div class="ratesCardHead">'+
-        '<div><span class="kicker">'+L('THROTTLE CURVE & LEVEL TILT','CURVA DE GAS E INCLINACIÓN')+'</span><small class="ratesThrNote">'+L('Native Betaflight 4.2 curve · hot-syncs live to 400 Hz controller','Curva nativa Betaflight 4.2 · sync en vivo a 400 Hz')+'</small></div>'+
-        '<button type="button" id="resetThrottle" class="ghostBtn">↺ '+L('Stock','Serie')+'</button>'+
+        '<div><span class="kicker">'+L('Throttle curve and level tilt','Curva de gas e inclinación')+'</span><small class="ratesThrNote">'+L('Native Betaflight 4.2 curve · hot-syncs live to 400 Hz controller','Curva nativa Betaflight 4.2 · sync en vivo a 400 Hz')+'</small></div>'+
+        '<button type="button" id="resetThrottle" class="ghostBtn">'+L('Stock','Serie')+'</button>'+
       '</div>'+
       '<div class="ratesThrottleGrid">'+
         '<div class="ratesThrottleSliders" id="ratesThrottleSliders"></div>'+
@@ -1026,8 +1131,8 @@ function ratesTuning(axis=0){
         const y=119-f*96;
         const x=230+f*188;
         const isZero=f===0;
-        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="'+(isZero?'#3d4366':'#23263c')+'" stroke-width="'+(isZero?1.2:0.9)+'" stroke-dasharray="'+(isZero?'4 3':'none')+'"/>'+
-               '<line x1="'+x.toFixed(1)+'" y1="23" x2="'+x.toFixed(1)+'" y2="215" stroke="'+(isZero?'#3d4366':'#23263c')+'" stroke-width="'+(isZero?1.2:0.9)+'" stroke-dasharray="'+(isZero?'4 3':'none')+'"/>';
+        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="'+(isZero?'var(--line2)':'var(--line)')+'" stroke-width="'+(isZero?1.2:0.9)+'" stroke-dasharray="'+(isZero?'4 3':'none')+'"/>'+
+               '<line x1="'+x.toFixed(1)+'" y1="23" x2="'+x.toFixed(1)+'" y2="215" stroke="'+(isZero?'var(--line2)':'var(--line)')+'" stroke-width="'+(isZero?1.2:0.9)+'" stroke-dasharray="'+(isZero?'4 3':'none')+'"/>';
       }).join('');
       const ar=rows[activeAxis];
       const pts=Array.from({length:121},(_,i)=>{
@@ -1058,12 +1163,12 @@ function ratesTuning(axis=0){
       grid=[0,1,2,3,4].map(i=>{
         const y=215-i*48;
         const x=42+i*94;
-        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="'+(i===0?'#3b4060':'#23263c')+'" stroke-width="1"/>'+
-               '<line x1="'+x.toFixed(1)+'" y1="23" x2="'+x.toFixed(1)+'" y2="215" stroke="'+(i===0?'#3b4060':'#23263c')+'" stroke-width="1"/>';
+        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="'+(i===0?'var(--line2)':'var(--line)')+'" stroke-width="1"/>'+
+               '<line x1="'+x.toFixed(1)+'" y1="23" x2="'+x.toFixed(1)+'" y2="215" stroke="'+(i===0?'var(--line2)':'var(--line)')+'" stroke-width="1"/>';
       }).join('')+
       [0.5,1.5,2.5,3.5].map(i=>{
         const y=215-i*48;
-        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="#1b1e30" stroke-width="0.7" stroke-dasharray="2 4"/>';
+        return '<line x1="42" y1="'+y.toFixed(1)+'" x2="418" y2="'+y.toFixed(1)+'" stroke="var(--s3)" stroke-width="0.7" stroke-dasharray="2 4"/>';
       }).join('');
       const ar=rows[activeAxis];
       const aPts=Array.from({length:101},(_,i)=>{
@@ -1092,7 +1197,7 @@ function ratesTuning(axis=0){
           '<stop offset="0%" stop-color="'+col+'" stop-opacity="0.28"/>'+
           '<stop offset="100%" stop-color="'+col+'" stop-opacity="0.01"/>'+
         '</linearGradient></defs>'+
-        '<rect x="42" y="23" width="376" height="192" rx="4" fill="#090b14"/>'+
+        '<rect x="42" y="23" width="376" height="192" rx="4" fill="var(--bg)"/>'+
         grid+areaPath+curves+labels+
       '</svg>';
     updateLegend();
@@ -1102,18 +1207,18 @@ function ratesTuning(axis=0){
   const liveSvg=$('ratesLiveSvg');
   liveSvg.innerHTML=
     '<defs><filter id="dotGlow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'+
-    '<line id="rateHoverLine" x1="42" y1="23" x2="42" y2="215" stroke="#ffffff55" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>'+
+    '<line id="rateHoverLine" x1="42" y1="23" x2="42" y2="215" stroke="var(--dim)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>'+
     [0,1,2].map(i=>
       '<g id="rateDot'+i+'">'+
         '<line class="chV" x1="42" y1="23" x2="42" y2="215" stroke="'+rateAxisColors[i]+'" stroke-width="1" stroke-dasharray="3 3" opacity="0.4"/>'+
         '<line class="chH" x1="42" y1="215" x2="418" y2="215" stroke="'+rateAxisColors[i]+'" stroke-width="1" stroke-dasharray="3 3" opacity="0.4"/>'+
         '<circle class="halo" cx="42" cy="215" r="10" fill="'+rateAxisColors[i]+'" opacity="0.18"/>'+
-        '<circle class="dot" data-axis="'+i+'" cx="42" cy="215" r="'+(i===activeAxis?6.5:4.8)+'" fill="'+rateAxisColors[i]+'" stroke="#090a12" stroke-width="2" filter="url(#dotGlow)"/>'+
+        '<circle class="dot" data-axis="'+i+'" cx="42" cy="215" r="'+(i===activeAxis?6.5:4.8)+'" fill="'+rateAxisColors[i]+'" stroke="var(--bg)" stroke-width="2" filter="url(#dotGlow)"/>'+
       '</g>'
     ).join('')+
     '<g id="rateActivePill" visibility="hidden">'+
-      '<rect x="0" y="0" width="76" height="19" rx="9" fill="#0d1020ee" stroke="'+rateAxisColors[activeAxis]+'" stroke-width="1.2"/>'+
-      '<text x="38" y="13" text-anchor="middle" fill="#ffffff" font-size="10" font-family="monospace" font-weight="700">0 °/s</text>'+
+      '<rect x="0" y="0" width="76" height="19" rx="9" fill="var(--s3)" stroke="'+rateAxisColors[activeAxis]+'" stroke-width="1.2"/>'+
+      '<text x="38" y="13" text-anchor="middle" fill="var(--text)" font-size="10" font-family="inherit" font-weight="700">0 °/s</text>'+
     '</g>';
 
   // Interactive pointer hover inspector on rate chart
@@ -1179,8 +1284,8 @@ function ratesTuning(axis=0){
     const midUs=evalThrottleUs(mid/100,mid,expo,cap);
     const mx=toX(mid/100),my=toY(midUs);
     const grid=[0,0.25,0.5,0.75,1].map(f=>
-      '<line x1="'+X0+'" y1="'+(Y0-f*H).toFixed(1)+'" x2="'+(X0+W)+'" y2="'+(Y0-f*H).toFixed(1)+'" stroke="#23263c" stroke-width="0.8"/>'+
-      '<line x1="'+(X0+f*W).toFixed(1)+'" y1="'+(Y0-H)+'" x2="'+(X0+f*W).toFixed(1)+'" y2="'+Y0+'" stroke="#23263c" stroke-width="0.8"/>'
+      '<line x1="'+X0+'" y1="'+(Y0-f*H).toFixed(1)+'" x2="'+(X0+W)+'" y2="'+(Y0-f*H).toFixed(1)+'" stroke="var(--line)" stroke-width="0.8"/>'+
+      '<line x1="'+(X0+f*W).toFixed(1)+'" y1="'+(Y0-H)+'" x2="'+(X0+f*W).toFixed(1)+'" y2="'+Y0+'" stroke="var(--line)" stroke-width="0.8"/>'
     ).join('');
     const labels=
       '<text x="31" y="23" text-anchor="end">100%</text>'+
@@ -1191,16 +1296,16 @@ function ratesTuning(axis=0){
       '<text x="344" y="128" text-anchor="end">100%</text>';
     svg.innerHTML=
       '<defs><linearGradient id="thrAreaGrad" x1="0" y1="0" x2="0" y2="1">'+
-        '<stop offset="0%" stop-color="#5ff4de" stop-opacity="0.26"/>'+
-        '<stop offset="100%" stop-color="#5ff4de" stop-opacity="0.01"/>'+
+        '<stop offset="0%" stop-color="var(--text)" stop-opacity="0.12"/>'+
+        '<stop offset="100%" stop-color="var(--text)" stop-opacity="0.01"/>'+
       '</linearGradient></defs>'+
-      '<rect x="'+X0+'" y="'+(Y0-H)+'" width="'+W+'" height="'+H+'" rx="4" fill="#090b14"/>'+
+      '<rect x="'+X0+'" y="'+(Y0-H)+'" width="'+W+'" height="'+H+'" rx="4" fill="var(--bg)"/>'+
       grid+
-      '<line x1="'+X0+'" y1="'+Y0+'" x2="'+(X0+W)+'" y2="'+(Y0-H)+'" stroke="#4e547a" stroke-width="1" stroke-dasharray="4 4"/>'+
+      '<line x1="'+X0+'" y1="'+Y0+'" x2="'+(X0+W)+'" y2="'+(Y0-H)+'" stroke="var(--line2)" stroke-width="1" stroke-dasharray="4 4"/>'+
       '<polygon points="'+X0+','+Y0+' '+pts.join(' ')+' '+(X0+W)+','+Y0+'" fill="url(#thrAreaGrad)"/>'+
-      '<polyline points="'+pts.join(' ')+'" fill="none" stroke="#5ff4de" stroke-width="2.6"/>'+
-      '<polygon points="'+mx.toFixed(1)+','+(my-5.5).toFixed(1)+' '+(mx+5.5).toFixed(1)+','+my.toFixed(1)+' '+mx.toFixed(1)+','+(my+5.5).toFixed(1)+' '+(mx-5.5).toFixed(1)+','+my.toFixed(1)+'" fill="#ffbe55" stroke="#090b14" stroke-width="1.3"/>'+
-      '<circle id="thrLiveDot" cx="'+thrDotX.toFixed(1)+'" cy="'+thrDotY.toFixed(1)+'" r="5.5" fill="#5ff4de" stroke="#090a12" stroke-width="2"/>'+
+      '<polyline points="'+pts.join(' ')+'" fill="none" stroke="var(--throttle)" stroke-width="2.6"/>'+
+      '<polygon points="'+mx.toFixed(1)+','+(my-5.5).toFixed(1)+' '+(mx+5.5).toFixed(1)+','+my.toFixed(1)+' '+mx.toFixed(1)+','+(my+5.5).toFixed(1)+' '+(mx-5.5).toFixed(1)+','+my.toFixed(1)+'" fill="var(--dim)" stroke="var(--bg)" stroke-width="1.3"/>'+
+      '<circle id="thrLiveDot" cx="'+thrDotX.toFixed(1)+'" cy="'+thrDotY.toFixed(1)+'" r="5.5" fill="var(--throttle)" stroke="var(--bg)" stroke-width="2"/>'+
       labels;
   }
 
@@ -1291,7 +1396,7 @@ function tuning(pid,axis=0){
 
 let launching=false;
 function launchControls(practice=false){
-  return '<div class="line launchbar">'+(practice?'':'<button id="playGame" class="primary" data-action="launch">▶　'+L('Launch PengVIn Launcher','Abrir Launcher de PengVIn')+'</button><button id="startPilot" data-action="start">'+L('Connect / restart pilot','Conectar o reiniciar piloto')+'</button>')+'<button id="stopPilot" data-action="stop">'+L('Stop pilot','Detener piloto')+'</button><span id="actionState" role="status"></span></div>';
+  return '<div class="line launchbar">'+(practice?'':'<button id="playGame" class="primary" data-action="launch">'+L('Launch PengVIn Launcher','Abrir Launcher de PengVIn')+'</button><button id="startPilot" data-action="start">'+L('Connect / restart pilot','Conectar o reiniciar piloto')+'</button>')+'<button id="stopPilot" data-action="stop">'+L('Stop pilot','Detener piloto')+'</button><span id="actionState" role="status"></span></div>';
 }
 async function launcher(action){
   if(launching||probeRunning)return;
@@ -1303,8 +1408,10 @@ async function launcher(action){
   msg.textContent=L('Please wait…','Un momento…');
   try{
     const d=Radio.list().find(p=>p.id===device?.id)||Radio.list()[0];
-    const devAux=d&&profile.aux&&typeof profile.aux==='object'&&profile.aux[d.id]?{[d.id]:profile.aux[d.id]}:{};
-    const payload={...profile,lang:es?'es':'en',devices:d&&profile.devices[d.id]?{[d.id]:profile.devices[d.id]}:{},aux:devAux};
+    // Without a press the browser does not show the controller yet: then all go, and the launcher knows
+    // which one is plugged in.
+    const own=(all)=>{const o=all&&typeof all==='object'?all:{};return d&&o[d.id]?{[d.id]:o[d.id]}:o};
+    const payload={...profile,tunes:undefined,lang:es?'es':'en',devices:own(profile.devices),aux:own(profile.aux)};
     const r=await fetch('/launcher/'+action,{method:'POST',headers,body:action==='stop'?'':JSON.stringify(payload),signal:AbortSignal.timeout(3000)});
     if(!r.ok)throw Error();
     for(let i=0;i<100;i++){

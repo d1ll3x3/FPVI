@@ -21,7 +21,7 @@
 
   function list() {
     return pads().map(function (p) {
-      return { index: p.index, id: p.id, axes: p.axes.length, buttons: p.buttons.length };
+      return { index: p.index, id: p.id, axes: p.axes.length, buttons: p.buttons.length, standard: p.mapping === 'standard' };
     });
   }
 

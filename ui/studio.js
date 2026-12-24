@@ -12,8 +12,8 @@ function buildPicker(){
  holder.className='installations';
  holder.innerHTML=
   '<div class="line buildHead">'+
-   '<div><div class="kicker">'+L('GAME ENGINE','MOTOR DEL JUEGO')+'</div><h3>'+L('Installed builds','Builds instaladas')+'</h3></div>'+
-   '<button id="scan" type="button">↻ '+L('Scan again','Volver a buscar')+'</button>'+
+   '<div><h3>'+L('Installed builds','Builds instaladas')+'</h3></div>'+
+   '<button id="scan" type="button">'+L('Scan again','Volver a buscar')+'</button>'+
   '</div>'+
   '<div class="famPills" id="famPills" hidden></div>'+
   '<div class="buildSelectRow">'+
@@ -24,7 +24,7 @@ function buildPicker(){
    '<small role="status" class="buildPath"></small>'+
    '<span class="camKeyInline" id="camKeyInline"></span>'+
   '</div>'+
-  '<details class="customPathsFold"><summary>+ '+L('Add Game / Build Folder','Añadir carpeta de juego / build')+'</summary><div class="dashCustomPaths" id="studioCustomPaths"></div></details>';
+  '<div class="dashCustomPaths" id="studioCustomPaths"></div>';
  parent.prepend(holder);
  const select=$('buildSelect'),pills=$('famPills'),dot=$('buildDot'),status=holder.querySelector('small.buildPath'),keyInline=$('camKeyInline'),play=$('playGame'),scan=$('scan');
  const reasons={
@@ -73,7 +73,7 @@ function buildPicker(){
   if(play){
    play.dataset.ready=chosen?'yes':'no';
    play.disabled=!chosen||launching;
-   play.textContent='▶　'+(window.launchButtonLabel?window.launchButtonLabel(chosen?.family):L('Launch ','Iniciar ')+(chosen?.family||'PengVIn'));
+   play.textContent=(window.launchButtonLabel?window.launchButtonLabel(chosen?.family):L('Launch ','Iniciar ')+(chosen?.family||'PengVIn'));
   }
   window.fpviFamily=chosen?.family;
   renderCamKey(chosen?.family);
@@ -109,8 +109,7 @@ function buildPicker(){
     if(!holder.isConnected)return;
    }
    if(!Array.isArray(data?.builds))throw Error();
-   const builds=data.builds;
-   currentBuilds=builds;
+   const builds=currentBuilds=data.builds;
    const available=builds.filter(b=>b.compatible);
    const famOrder=['PengVIn','Vodka','LARP'];
    const counts={PengVIn:0,Vodka:0,LARP:0};
@@ -155,6 +154,7 @@ function buildPicker(){
    }
    const automatic=available.find(b=>b.default)?.id;
    choose(profile.buildId||automatic||available[0]?.id,!profile.buildId&&!automatic);
+   return builds;
   }catch{
    currentBuilds=[];
    select.replaceChildren(new Option(L('Scan unavailable','Búsqueda no disponible'),''));
@@ -166,7 +166,7 @@ function buildPicker(){
   finally{scan.disabled=false}
  }
  scan.onclick=()=>find(true);
- if(window.mountCustomPathsUI)window.mountCustomPathsUI($('studioCustomPaths'),()=>find(true));
+ if(window.mountCustomPathsUI)window.mountCustomPathsUI($('studioCustomPaths'),()=>find(true),b=>choose(b.id,true));
  find(false);
 }
 const modeNames=['Acro','Angle','Horizon','3D'];
@@ -174,7 +174,7 @@ function modeSelector(){
  const panel=document.createElement('div');panel.className='flightModes';
  const info=es?['Control de giro libre, sin autonivelado.','El dron se nivela al soltar los sticks.','Nivelación cerca del centro y acrobacias en los extremos.','Centro neutro. Sube para empuje normal y baja para invertirlo. Centra el gas para armar.']:['Direct rate control without self-levelling.','Release the sticks to return to level flight.','Self-levelling near centre, flips at full input.','Centre the throttle to arm. Push up for forward thrust or down for reverse thrust.'];
  const index=profile.flightMode||0;
- panel.innerHTML='<div class="kicker">'+L('FLIGHT MODE','MODO DE VUELO')+'</div><div class="seg">'+modeNames.map((name,i)=>'<button data-mode="'+i+'" aria-pressed="'+(i===index)+'">'+name+'</button>').join('')+'</div><span></span>';
+ panel.innerHTML='<div class="kicker">'+L('Flight mode','Modo de vuelo')+'</div><div class="seg">'+modeNames.map((name,i)=>'<button data-mode="'+i+'" aria-pressed="'+(i===index)+'">'+name+'</button>').join('')+'</div><span></span>';
  panel.lastChild.textContent=info[index];
   panel.querySelectorAll('button').forEach(b=>b.onclick=()=>{
   if(window.practicing)return;
@@ -183,60 +183,132 @@ function modeSelector(){
  return panel;
 }
 let inventory;
+async function loadInventory(){
+ return inventory??=await fetch('/catalog',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()});
+}
 const groupTitles={frame:L('Frame','Chasis'),motor:L('Motors','Motores'),prop:L('Propellers','Hélices'),battery:L('Battery','Batería'),esc:'ESC'};
-const partOrder=['battery','esc','motor','prop','frame'];
 function partTitle(part){
  // Las etiquetas del catálogo son medidas en español; solo se traducen sus palabras.
- const words={'V/celda':'V/cell',palas:'blades','respuesta estándar':'standard response','respuesta ligera':'light response','respuesta micro':'micro response','Micro reforzado':'Reinforced micro',inercia:'inertia'};
+ const words={'V/celda':'V/cell',palas:'blades','respuesta estándar':'standard response','respuesta ligera':'light response','respuesta micro':'micro response','respuesta lineal':'linear response','Micro reforzado':'Reinforced micro',inercia:'inertia'};
  return es?part.label:Object.entries(words).reduce((text,[a,b])=>text.replace(a,b),part.label);
+}
+// Size groups of the picker, by prop diameter in inches: upper limit, name, what they are.
+const sizeGroups=[
+ [1.45,'65 mm',L('Tiny whoops, 31 mm props','Tiny whoops, hélices de 31 mm')],
+ [1.75,'75 mm',L('Whoops, 40 mm props','Whoops, hélices de 40 mm')],
+ [2.25,'2″',L('Micro','Micro')],
+ [2.75,'2.5″',L('Small ducted','Pequeños con aros')],
+ [3.25,'3″',L('Toothpicks and cinewhoops','Toothpicks y cinewhoops')],
+ [3.75,'3.5″',L('Light freestyle','Freestyle ligero')],
+ [4.5,'4″',L('Light and efficient','Ligeros y eficientes')],
+ [5.5,'5″',L('Freestyle, race and cinematic','Freestyle, carreras y cine')],
+ [6.5,'6″',L('Cruisers','Cruceros')],
+ [7.6,'7″',L('Long range','Largo alcance')],
+ [9.4,'8″',L('Long range','Largo alcance')],
+ [10.6,'10″',L('Lifters','Cargueros')],
+ [11.6,'11″',L('Endurance','Autonomía')],
+ [12.6,'12″',L('Endurance','Autonomía')],
+ [99,'13″',L('Heavy lifters','Cargueros pesados')]
+];
+const sizeOf=x=>sizeGroups.findIndex(g=>x.craft.diameterIn<=g[0]);
+// The craft from above: motors, props and ducts in their real places. The largest fills the box;
+// the rest shrink with the square root of their size, so that a whoop is still a few pixels.
+function craftIcon(x){
+ const l=x.look,reach=Math.max(...l.motors.map(m=>Math.abs(m[0])),...l.motors.map(m=>Math.abs(m[2])))+l.propDiameter/2;
+ const k=30*Math.sqrt(reach/377)/reach,p=v=>(v*k).toFixed(1),r=l.propDiameter/2;
+ const [w,,h]=l.body;
+ return '<svg class="quadIcon" viewBox="-32 -32 64 64" aria-hidden="true">'+
+  l.motors.map(([a,,b])=>'<path d="M0 0L'+p(a)+' '+p(-b)+'"/>').join('')+
+  l.motors.map(([a,,b])=>'<circle cx="'+p(a)+'" cy="'+p(-b)+'" r="'+p(r)+'"'+(l.ducted?' class="duct"':'')+'/>').join('')+
+  '<rect x="'+p(-w/2)+'" y="'+p(-h/2)+'" width="'+p(w)+'" height="'+p(h)+'" rx="1.5"/></svg>';
+}
+const plain=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f″"]/g,'');
+function pickCraft(models,m){
+ const dialog=document.createElement('dialog');dialog.className='library';
+ dialog.innerHTML='<div class="line"><h2>'+L('Choose a drone','Elige un dron')+'</h2><button aria-label="'+L('Close','Cerrar')+'">✕</button></div>'+
+  '<div class="searchline"><input type="search" placeholder="'+L('Search: whoop, race, 6S, 250 g…','Buscar: whoop, carreras, 6S, 250 g…')+'"><select aria-label="'+L('Battery','Batería')+'"></select><small></small></div>'+
+  '<div class="sizeBar" role="group" aria-label="'+L('Size','Tamaño')+'"></div><div class="models"></div>';
+ $('panel').append(dialog);
+ const input=dialog.querySelector('input'),filter=dialog.querySelector('select'),grid=dialog.querySelector('.models'),bar=dialog.querySelector('.sizeBar');
+ filter.add(new Option(L('All batteries','Todas las baterías'),''));
+ [...new Set(models.map(x=>x.craft.cells))].sort((a,b)=>a-b).forEach(n=>filter.add(new Option(n+'S',n)));
+ const used=new Set(models.map(sizeOf));
+ let size=-1;
+ for(const [i,name] of [[-1,L('All sizes','Todos')],...sizeGroups.map((g,i)=>[i,g[1]]).filter(([i])=>used.has(i))]){
+  const b=document.createElement('button');b.type='button';b.textContent=name;b.dataset.size=i;
+  b.onclick=()=>{size=i;render()};bar.append(b);
+ }
+ const kg=g=>g<1000?g+' g':(g/1000).toFixed(g<10000&&g%1000?1:0).replace('.',es?',':'.')+' kg';
+ function tile(x){
+  const d=x.craft,b=document.createElement('button');
+  b.className='modelTile'+(x.name?' sized':'');b.dataset.model=x.id;b.setAttribute('aria-pressed',String(x.id===m.id));
+  b.innerHTML=(x.look?craftIcon(x):'<span class="quadIcon">✣</span>')+'<strong></strong>'+(x.name?'<em></em>':'')+'<span></span><small></small>';
+  b.querySelector('strong').textContent=craftTitle(x);
+  if(x.name){
+   b.querySelector('em').textContent=x.use[es?1:0];
+   b.querySelector('span:not(.quadIcon)').textContent=kg(d.massG)+' · '+d.cells+'S · '+L('thrust ','empuje ')+x.figures.tw.toFixed(1)+':1';
+   b.querySelector('small').textContent=x.figures.topKmh+' km/h · '+Math.round(x.figures.minutes)+' min';
+  }else{
+   b.querySelector('span:not(.quadIcon)').textContent=d.diameterIn+'″ · '+d.cells+'S · '+kg(d.massG);
+   b.querySelector('small').textContent=d.kv+' KV · '+d.capacityMah+' mAh';
+   if(x.estimated)b.append(L('Estimated','Estimado'));
+  }
+  b.onclick=()=>{dialog.close();selectCraft(x.craft,x);workshop()};
+  return b;
+ }
+ // Every word has to be in the text of the craft, in either language.
+ const text=x=>{const d=x.craft,g=sizeGroups[sizeOf(x)];
+  return ' '+plain([craftTitle(x),...(x.name||[]),...(x.use||[]),x.look?.kind,g[1],g[2],d.diameterIn+'in',d.diameterIn+' pulgadas inch',d.cells+'s',d.massG+'g',d.massG+' g',d.kv+'kv',d.kv+' kv',d.capacityMah+' mah'].join(' '))+' '};
+ const texts=new Map(models.map(x=>[x,text(x)]));
+ const render=()=>{
+  grid.replaceChildren();let shown=0;
+  const words=plain(input.value).split(/\s+/).filter(Boolean);
+  // A number has to start a word: "5" must not find 1500 mAh.
+  const hit=(t,w)=>/^\d/.test(w)?t.includes(' '+w):t.includes(w);
+  sizeGroups.forEach((g,i)=>{
+   if(size>=0&&size!==i)return;
+   const list=models.filter(x=>sizeOf(x)===i&&(!filter.value||+filter.value===x.craft.cells)&&words.every(w=>hit(texts.get(x),w)));
+   if(!list.length)return;
+   const section=document.createElement('div');section.className='sizeGroup';section.dataset.size=i;
+   section.innerHTML='<h3><b></b><span></span></h3><div class="tiles sizedTiles"></div><div class="tiles"></div>';
+   section.querySelector('b').textContent=g[1];section.querySelector('span').textContent=g[2];
+   const [named,older]=section.querySelectorAll('.tiles');
+   for(const x of list)(x.name?named:older).append(tile(x));
+   for(const box of [named,older])if(!box.children.length)box.remove();
+   grid.append(section);shown+=list.length;
+  });
+  if(!shown)grid.innerHTML='<p>'+L('Nothing like that. Try a size, a use or a weight.','No hay nada así. Prueba con un tamaño, un uso o un peso.')+'</p>';
+  dialog.querySelector('small').textContent=shown+' / '+models.length;
+  for(const b of bar.children)b.setAttribute('aria-pressed',String(+b.dataset.size===size));
+ };
+ dialog.querySelector('button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+ input.oninput=filter.onchange=render;render();dialog.showModal();
+ const now=grid.querySelector('[aria-pressed=true]');
+ if(now)now.scrollIntoView({block:'center'});
+ input.focus({preventScroll:true});
 }
 async function inventoryPanel(){
  const panel=$('panel'),bench=panel.querySelector('.bench'),art=panel.querySelector('.blueprint');
  panel.prepend(modeSelector());
  if(!panel.querySelector('.garage')){
   const bar=document.createElement('div');bar.className='garage';
-  bar.innerHTML='<div class="garageInfo"><div class="kicker">'+L('AIRFRAME LIBRARY','BIBLIOTECA DE DRONES')+'</div><div class="garageTitleRow"><h3 id="craftName">FPVI · 025</h3><span class="buildBadge">'+L('CUSTOM BUILD','MONTAJE PERSONALIZADO')+'</span></div><div id="catalogState" role="status"></div></div><div class="garageActions"><button id="browse" type="button" class="primary" disabled>'+L('Change drone','Cambiar dron')+'　↗</button></div>';
+  bar.innerHTML='<div class="garageInfo"><div class="garageTitleRow"><h3 id="craftName">FPVI · 025</h3><span class="buildBadge">'+L('Custom build','Montaje propio')+'</span></div><div id="catalogState" role="status"></div></div><div class="garageActions"><button id="browse" type="button" class="primary" disabled>'+L('Change drone','Cambiar dron')+'</button></div>';
   panel.insertBefore(bar,bench);
  }
  const note=$('catalogState'),browse=$('browse');
  try{
-  inventory??=await fetch('/catalog',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()});
+  await loadInventory();
   if(!panel.contains(bench))return;
   const {models,groups}=inventory;
   const c=profile.craft;
   const m=models.find(x=>x.id===(c.modelId||25))||models[0];
   const parts=c.parts||m.parts;
-  const serial=x=>'FPVI · '+String(x.id).padStart(3,'0');
-  $('craftName').textContent=serial(m);
+  $('craftName').textContent=craftTitle(m);
+  if($('craftUse'))$('craftUse').textContent=m.use?m.use[es?1:0]:'';
   note.textContent=models.length+L(' drones  /  ',' drones  /  ')+groups.reduce((sum,g)=>sum+g.items.length,0)+L(' parts',' piezas')+(m.estimated?L('  ·  Estimated geometry','  ·  Geometría estimada'):'');
   browse.disabled=false;
-  function chooseModel(x){
-   profile.craft={...factory,...x.craft,modelId:x.id,parts:{...x.parts},emulate:!!c.emulate};
-   persist();workshop();
-  }
-  browse.onclick=()=>{
-   const dialog=document.createElement('dialog');dialog.className='library';
-   dialog.innerHTML='<div class="line"><h2>'+L('Choose a drone','Elige un dron')+'</h2><button aria-label="'+L('Close','Cerrar')+'">✕</button></div><div class="searchline"><input type="search" placeholder="'+L('Search ID, KV, weight…','Buscar ID, KV, peso…')+'"><select></select><small></small></div><div class="models"></div>';
-   panel.append(dialog);
-   const input=dialog.querySelector('input'),filter=dialog.querySelector('select'),grid=dialog.querySelector('.models');
-   filter.add(new Option(L('All batteries','Todas las baterías'),''));
-   [...new Set(models.map(x=>x.craft.cells))].sort((a,b)=>a-b).forEach(n=>filter.add(new Option(n+'S',n)));
-   const render=()=>{
-    grid.replaceChildren();
-    for(const x of models){
-     const d=x.craft,specs=[d.diameterIn+'″',d.cells+'S',d.massG+' g',d.kv+' KV',d.capacityMah+' mAh'];
-     if(filter.value&&+filter.value!==d.cells)continue;
-     if(![serial(x),...specs].join(' ').toLowerCase().includes(input.value.toLowerCase().trim()))continue;
-     const b=document.createElement('button');b.className='modelTile';b.setAttribute('aria-pressed',String(x.id===m.id));
-     b.innerHTML='<span class="quadIcon">✣</span><strong>'+serial(x)+'</strong><span>'+specs.slice(0,3).join(' · ')+'</span><small>'+specs.slice(3).join(' · ')+'</small>';
-     if(x.estimated)b.append(L('Estimated','Estimado'));
-     b.onclick=()=>{dialog.close();chooseModel(x)};grid.append(b);
-    }
-    dialog.querySelector('small').textContent=grid.children.length+' / '+models.length;
-   };
-   dialog.querySelector('button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
-   input.oninput=filter.onchange=render;render();dialog.showModal();input.focus();
-  };
+  browse.onclick=()=>pickCraft(models,m);
+  if(window.refreshCraftStats)window.refreshCraftStats();
   catalogLimits({massG:m.craft.massG});
   for(const g of groups)catalogLimits(g.items.find(p=>p.id===parts[g.id])?.craft||{});
   const boxes=[...$('parts').children];
@@ -264,43 +336,11 @@ async function inventoryPanel(){
   art.insertAdjacentHTML('beforeend','<small class="garageHint">'+L('Amber marks parts outside the stock set. Set total flying weight manually.','El ámbar marca piezas fuera del conjunto de serie. Ajusta el peso total manualmente.')+'</small>');
  }catch{note.textContent=L('Local catalogue unavailable. Manual tuning is available.','Catálogo no disponible. Puedes ajustar el dron manualmente.')}
 }
-const hudLabels=es?['Velocidad','Altitud','Batería','Gas','Tiempo','Corriente','Consumo','Voltaje por celda','Distancia al inicio','Velocidad vertical','Rumbo relativo','RPM medias','Potencia','Inclinación','Dirección al inicio','Distancia recorrida']:['Speed','Altitude','Battery','Throttle','Timer','Current','Consumption','Cell voltage','Home distance','Vertical speed','Heading','Mean RPM','Power','Tilt','Home direction','Trip distance'];
-const hudPos=[[10,85],[10,92],[90,92],[90,85],[90,8],[90,78],[90,71],[90,64],[10,8],[10,78],[50,8],[10,71],[90,57],[10,64],[50,15],[10,15]];
-const hudDefault=[31,0,0,0,0,1,35,0,0,0,...hudPos.slice(5).flat()];
-function osdPos(cam,i){
- return i<5?cam.positions[i]:cam.layout.slice(10+2*(i-5),12+2*(i-5));
-}
-// Igual que integrations/pengvin/osd.hpp y fpvi_camera.cpp: cambia los dos a la vez.
-const hudColours=['#ffffff','#78ffef','#ffc247','#ff7ac8'],hudSizes=[.8,1,1.3];
-function osdFixed(v,n){return v.toFixed(n).replace(/^-(?=[0.]*$)/,'')}
 function osdAttitude([w,x,y,z]){
  const deg=180/Math.PI,unit=v=>Math.min(1,Math.max(-1,v)),nose=2*(y*z-w*x),up=1-2*(x*x+z*z);
  let hx=2*(x*z+w*y),hz=1-2*(x*x+y*y);
  if(Math.hypot(hx,hz)<.05){const k=nose<0?1:-1;hx=k*2*(x*y-w*z);hz=k*2*(y*z+w*x)}
  return {heading:Math.atan2(hx,hz)*deg,tilt:Math.acos(unit(up))*deg,nose:Math.asin(unit(nose))*deg,bank:Math.atan2(-2*(x*y+w*z),up)*deg};
-}
-function osdLabels(s,throttle,opts,english){
- const round=v=>Math.sign(v)*Math.round(Math.abs(v)),fix=osdFixed;
- const [X,Y,Z]=s.position,[vx,vy,vz]=s.velocity,k=opts[9]?1/.3048:1,m=opts[9]?' ft':' m',a=osdAttitude(s.quaternion);
- const kmh=3.6*(opts[2]?Math.hypot(vx,vz):Math.hypot(vx,vy,vz)),amps=s.current??0,volts=s.voltage;
- const sec=Math.floor(s.time),two=v=>String(v).padStart(2,'0'),home=Math.hypot(X,Z);
- let to='--';
- if(home>=.5){
-  let d=(round(Math.atan2(-X,-Z)*180/Math.PI-a.heading)%360+540)%360-180;
-  if(d===-180)d=180;
-  to=(d>0?'+':'')+d+'°';
- }
- return [fix(kmh*[1,1/1.609344,1/3.6][opts[1]],1)+[' km/h',' mph',' m/s'][opts[1]],
-  'ALT '+fix(Y*k,1)+m,
-  opts[0]&65536?'BAT '+fix(s.batteryPct??100,0)+'%':fix(volts,2)+' V',
-  (english?'THR ':'GAS ')+fix(throttle*100,0)+'%',
-  two(Math.floor(sec/60))+':'+two(sec%60),
-  fix(amps,1)+' A',fix(s.usedMah??0,0)+' mAh',fix(volts/s.cells,2)+' V/C',
-  'HOME '+fix(home*k,0)+m,
-  'V/S '+fix(vy*k,1)+(opts[9]?' ft/s':' m/s'),
-  'HDG '+String((round(a.heading)+360)%360).padStart(3,'0')+'°',
-  'RPM '+fix((s.rpm??[0]).reduce((x,y)=>x+y,0)/(s.rpm?.length||1),0),
-  fix(volts*amps,0)+' W','TILT '+round(a.tilt)+'°','DIR '+to,'TRIP '+fix((s.trip??0)*k,0)+m];
 }
 // === Clean-room 12x18 outlined bitmap OSD font & grid compositor ===
 const BF_CELL_W=12,BF_CELL_H=18,BF_GLYPHS=224,BF_STYLES=4;
@@ -330,14 +370,14 @@ const BF_ELEM_NAMES=es?[
  'Posición gas','Retícula','Horizonte artificial','Barras laterales','Brújula',
  'Rumbo numérico','Variómetro','Altitud','Velocidad','Flecha a inicio',
  'Distancia inicio','Distancia total','RPM medias','Fuerza G','Ángulo cámara',
- 'Velocidad viento','Sticks','Choques','Debug','Avisos'
+ 'Velocidad viento','Visor de sticks','Choques','Debug','Avisos'
 ]:[
  'Main battery voltage','Avg cell voltage','Current draw','mAh drawn','Power (W)','Battery usage bar',
  'RSSI signal','ON timer','FLY timer','Fly mode','Craft name','Pilot name',
  'Throttle pos','Crosshairs','Artificial horizon','Horizon sidebars','Compass bar',
  'Numerical heading','Numerical vario','Altitude','Speed display','Home direction',
  'Home distance','Flight distance','ESC RPM','G-force','Camera angle',
- 'Wind speed','Sticks overlay','Crash count','Debug info','Warnings'
+ 'Wind speed','Stick viewer','Crash count','Debug info','Warnings'
 ];
 
 const BF_CATEGORIES=[
@@ -351,9 +391,9 @@ const BF_CATEGORIES=[
 const BF_DEF_HD=[
  [2,16,7,0],[2,17,7,0],[2,18,3,0],[9,18,3,0],[2,15,0,0],[2,2,1,0],
  [2,1,7,0],[45,16,1,0],[45,17,7,0],[47,18,7,0],[22,18,7,0],[24,17,1,0],
- [2,14,1,0],[25,9,7,0],[22,9,1,0],[18,9,1,0],[22,1,1,0],[24,2,1,0],
+ [2,14,1,0],[25,9,7,0],[22,9,1,0],[19,9,1,0],[22,1,1,0],[24,2,1,0],
  [45,8,1,0],[45,9,3,0],[45,10,7,0],[26,3,1,0],[45,1,3,0],[45,2,1,0],
- [2,4,0,0],[45,4,0,0],[2,5,0,0],[45,5,0,0],[21,15,0,0],[2,3,0,0],
+ [2,4,0,0],[45,4,0,0],[2,5,0,0],[45,5,0,0],[22,13,0,0],[2,3,0,0],
  [15,16,0,0],[18,12,7,0]
 ];
 
@@ -362,11 +402,17 @@ const BF_DEF_PAL=[
  [1,1,3,0],[22,12,1,0],[22,13,7,0],[24,14,7,0],[10,14,7,0],[12,13,1,0],
  [1,10,1,0],[13,7,7,0],[10,7,1,0],[7,7,1,0],[10,1,1,0],[13,2,1,0],
  [22,6,1,0],[22,7,3,0],[22,8,3,0],[14,3,1,0],[22,1,3,0],[22,2,1,0],
- [1,4,0,0],[22,4,0,0],[1,5,0,0],[22,5,0,0],[10,11,0,0],[1,3,0,0],
+ [1,4,0,0],[22,4,0,0],[1,5,0,0],[22,5,0,0],[12,11,0,0],[1,3,0,0],
  [6,12,0,0],[7,10,7,0]
 ];
 
-const BF_ELEM_BOX=[[7,1],[7,1],[6,1],[6,1],[5,1],[8,1],[3,1],[6,1],[6,1],[4,1],[10,1],[6,1],[4,1],[3,1],[9,3],[11,5],[9,1],[4,1],[6,1],[7,1],[5,1],[1,1],[5,1],[5,1],[6,1],[4,1],[7,1],[5,1],[9,1],[5,1],[10,1],[15,1]];
+const BF_ELEM_BOX=[[7,1],[7,1],[6,1],[6,1],[5,1],[8,1],[3,1],[6,1],[6,1],[4,1],[10,1],[6,1],[4,1],[3,1],[9,7],[15,7],[9,1],[4,1],[6,1],[7,1],[5,1],[1,1],[5,1],[5,1],[6,1],[4,1],[7,1],[5,1],[9,3],[5,1],[10,1],[15,1]];
+
+// Element 28 is a graphic: 9x3 cells in HD, 6x2 in PAL and NTSC, where cells are bigger.
+const BF_STICKS=28;
+function bfElemBox(id,fmt){return id===BF_STICKS&&fmt?[6,2]:BF_ELEM_BOX[id]||[4,1]}
+// The place of the horizon and of its side bars is their middle row: they reach three rows further up.
+function bfElemUp(id){return id===14||id===15?3:0}
 
 let _bfFontBase,_bfFontDig,_bfAtlasCache={};
 function _bfDecodeU16(b64){
@@ -382,6 +428,7 @@ function _bfFillRow(style,g,y){
  if(style===1)return (base|(base>>1))&0xFFF;
  return base&0xFFF;
 }
+const BF_ATLAS=4;
 function _bfGetAtlas(style,colorIdx){
  const key=style+'_'+colorIdx;
  if(_bfAtlasCache[key])return _bfAtlasCache[key];
@@ -406,7 +453,11 @@ function _bfGetAtlas(style,colorIdx){
   }
  }
  ctx.putImageData(img,0,0);
- return (_bfAtlasCache[key]=cv);
+ // Four times as big with hard edges, so that any size on screen is a clean reduction of it.
+ const big=document.createElement('canvas'),bc=big.getContext('2d');
+ big.width=cv.width*BF_ATLAS;big.height=cv.height*BF_ATLAS;
+ bc.imageSmoothingEnabled=false;bc.drawImage(cv,0,0,big.width,big.height);
+ return (_bfAtlasCache[key]=big);
 }
 
 function ensureBf(cam){
@@ -415,7 +466,7 @@ function ensureBf(cam){
    format:0,profile:0,imperial:false,font:0,postStats:true,groundSpeed:false,
    stickMode:2,crossStyle:0,warnCell:350,critCell:330,warnMah:0,warnFly:0,
    craft:'FPVI CRAFT',pilot:'PILOT',previewStats:false,showGrid:true,showSafe:false,
-   layoutV2:true,
+   layoutV2:true,sticksV2:true,sidesV2:true,
    elems:BF_DEF_HD.map(e=>e.slice())
   };
  }
@@ -425,10 +476,26 @@ function ensureBf(cam){
   }
   cam.bf.layoutV2=true;
  }
+ if(!cam.bf.sticksV2){
+  // The stick viewer outgrew its old place: move it once if nobody had moved it. Keeps its profiles.
+  const fmt=cam.bf.format|0,e=cam.bf.elems[BF_STICKS],[col,row]=fmt===0?[21,15]:[10,11];
+  if(e?.[0]===col&&e[1]===row)[e[0],e[1]]=bfDefaultsFor(fmt)[BF_STICKS];
+  cam.bf.sticksV2=true;
+ }
+ if(!cam.bf.sidesV2){
+  // The side bars are wider now: the same once for them.
+  const e=cam.bf.elems[15];
+  if(!(cam.bf.format|0)&&e?.[0]===18&&e[1]===9)e[0]=19;
+  cam.bf.sidesV2=true;
+ }
  if(typeof cam.bf.showSafe!=='boolean')cam.bf.showSafe=false;
  return cam.bf;
 }
-function bfDefaultsFor(fmt){return (fmt===0?BF_DEF_HD:BF_DEF_PAL).map(e=>e.slice())}
+function bfDefaultsFor(fmt){
+ const elems=(fmt===0?BF_DEF_HD:BF_DEF_PAL).map(e=>e.slice());
+ if(fmt===2)elems[BF_STICKS]=[22,10,0,0]; // no two free rows in the middle of NTSC
+ return elems;
+}
 function bfOsdPayload(cam){
  const bf=ensureBf(cam);
  return {
@@ -445,7 +512,7 @@ function bfOsdPayload(cam){
  };
 }
 
-function _bfCompose(cam,s,throttle,rc,nowMs){
+function _bfCompose(cam,s,throttle,nowMs){
  const bf=ensureBf(cam),[cols,rows]=BF_FMT_DIMS[bf.format]||BF_FMT_DIMS[0];
  const glyph=new Uint8Array(cols*rows),color=new Uint8Array(cols*rows);
  const put=(c,r,g,cl=0)=>{if(c>=0&&r>=0&&c<cols&&r<rows){glyph[r*cols+c]=g;color[r*cols+c]=cl}};
@@ -495,12 +562,11 @@ function _bfCompose(cam,s,throttle,rc,nowMs){
   if(on(10)){const [c,r]=bf.elems[10];print(c,r,String(bf.craft||'').slice(0,16))}
   if(on(11)){const [c,r]=bf.elems[11];print(c,r,String(bf.pilot||'').slice(0,16))}
   if(on(12)){const [c,r]=bf.elems[12],t=Math.round((throttle??0)*100)+'%';put(c,r,SYM.THR);print(c+1,r,t)}
-  if(on(14)){
-   const [c,r]=bf.elems[14],cx=c+4,cy=r,slope=Math.max(-10,Math.min(10,Math.tan(att.bank*Math.PI/180)));
-   for(let dx=-3;dx<=3;dx++){if(!dx)continue;const py=Math.max(-90,Math.min(90,att.nose*0.97+dx*12*slope)),dy=Math.floor((py+9)/18);if(dy>=-3&&dy<=3){const sub=Math.max(0,Math.min(8,Math.floor((py+9-dy*18)/2)));put(cx+dx,cy+dy,SYM.AH_BAR_BASE+sub)}}
-   put(cx-1,cy,SYM.AH_CL,5);put(cx,cy,SYM.AH_CC,0);put(cx+1,cy,SYM.AH_CR,5);
-   if(on(15))for(let dy=-2;dy<=2;dy++){put(cx-5,cy+dy,dy===0?SYM.AH_TL:SYM.AH_L,5);put(cx+5,cy+dy,dy===0?SYM.AH_TR:SYM.AH_R,5)}
-  }else if(on(15)){const [c,r]=bf.elems[15];for(let dy=-2;dy<=2;dy++){put(c,r+dy,dy===0?SYM.AH_TL:SYM.AH_L,5);put(c+10,r+dy,dy===0?SYM.AH_TR:SYM.AH_R,5)}}
+  if(on(15)){
+   const [c,r]=bf.elems[15];
+   for(let dy=-3;dy<=3;dy++){put(c,r+dy,45,5);put(c+14,r+dy,45,5)}
+   put(c+1,r,0xD8);put(c+13,r,0xD9);
+  }
   if(on(16)){const [c,r]=bf.elems[16];for(let i=-4;i<=4;i++){const d=((Math.round((att.heading+i*15)/15)*15)%360+360)%360;put(c+4+i,r,d===0?SYM.HDG_N:d===90?SYM.HDG_E:d===180?SYM.HDG_S:d===270?SYM.HDG_W:d%45===0?SYM.HDG_DIV:SYM.HDG_LINE,d%45===0?0:5)}}
   if(on(17)){const [c,r]=bf.elems[17],h=((Math.round(att.heading)%360)+360)%360;print(c,r,String(h).padStart(3,'0')+'°')}
   if(on(18)){const [c,r]=bf.elems[18],t=Math.abs(vy*dk).toFixed(1);put(c,r,vy>=0?SYM.VARIO_UP:SYM.VARIO_DN);print(c+1,r,t);put(c+1+t.length,r,varSym,5)}
@@ -513,7 +579,6 @@ function _bfCompose(cam,s,throttle,rc,nowMs){
   if(on(25)){const [c,r]=bf.elems[25],t=(s.gForce??1.4).toFixed(1);put(c,r,SYM.GFORCE);print(c+1,r,t)}
   if(on(26)){const [c,r]=bf.elems[26];print(c,r,'CAM ',5);print(c+4,r,Math.round(cam.tilt??10)+'°')}
   if(on(27)){const [c,r]=bf.elems[27],t=String(Math.round((s.wind??3.2)*sk));put(c,r,SYM.WIND);print(c+1,r,t);put(c+1+t.length,r,spdSym)}
-  if(on(28)){const [c,r]=bf.elems[28];put(c,r,SYM.STICK_BOX,5);print(c+1,r,'Y'+String(Math.round((rc?.[2]||0)*100)).padStart(3)+' T'+String(Math.round((rc?.[3]||0)*100)).padStart(2))}
   if(on(29)){const [c,r]=bf.elems[29];print(c,r,'CR ',5);print(c+3,r,String(s.crashes??2))}
   if(on(30)){const [c,r]=bf.elems[30];print(c,r,'G'+(s.groundEffect??1.02).toFixed(1)+' E'+(s.esc?.[0]??0.31).toFixed(2),4)}
   if(on(31)&&s.waitingForGas&&Math.floor(nowMs/200)%2===0){const [,r]=bf.elems[31];center(r,profile?.flightMode===3?'CENTER THROTTLE':'THROTTLE',1)}
@@ -527,24 +592,94 @@ function _bfCompose(cam,s,throttle,rc,nowMs){
  return {cols,rows,glyph,color};
 }
 
+function bfSticksOn(cam){
+ const bf=ensureBf(cam);
+ return !!cam.hud&&!bf.previewStats&&(bf.elems[BF_STICKS][2]&1<<(bf.profile|0))!==0;
+}
+
+// Same rectangles as render_sticks_to_canvas() in include/fpv/betaflight_osd.hpp: change both together.
+function bfSticksRects(W,H,fmt,elemCol,elemRow,mode,rc,is3d){
+ const [cols,rows]=BF_FMT_DIMS[fmt]||BF_FMT_DIMS[0],[bw,bh]=bfElemBox(BF_STICKS,fmt);
+ const gw=cols*BF_CELL_W,gh=rows*BF_CELL_H,sc=Math.min(W/gw,H/gh),px=v=>Math.floor(v+.5);
+ let panel=px((fmt?33:50)*sc);
+ const gap=px((fmt?6:8)*sc),line=Math.max(1,px(panel*.02)),odd=v=>(v-line)&1;
+ panel-=odd(panel);
+ if(panel<11)return [];
+ const border=Math.max(1,px(panel*.027));
+ let dot=Math.max(line,px(panel*.036));dot+=odd(dot);
+ let cursor=Math.max(dot+2*border+2,px(panel*.13));cursor+=odd(cursor);
+ const col=Math.min(elemCol,cols-bw),row=Math.min(elemRow,rows-bh),total=2*panel+gap;
+ const cx=(W-gw*sc)*.5+(col+bw*.5)*BF_CELL_W*sc,cy=(H-gh*sc)*.5+(row+bh*.5)*BF_CELL_H*sc;
+ const x0=Math.max(0,Math.min(px(cx-total*.5),Math.floor(W)-total)),y0=Math.max(0,Math.min(px(cy-panel*.5),Math.floor(H)-panel));
+ const axis=(v,lo,rest)=>Number.isFinite(v)?Math.max(lo,Math.min(1,v)):rest;
+ const roll=axis(rc?.[0],-1,0),pitch=axis(rc?.[1],-1,0),yaw=axis(rc?.[2],-1,0),thr=axis(rc?.[3],0,is3d?.5:0)*2-1;
+ const pos=mode===1?[[yaw,pitch],[roll,thr]]:mode===3?[[roll,pitch],[yaw,thr]]:mode===4?[[roll,thr],[yaw,pitch]]:[[yaw,thr],[roll,pitch]];
+ const mid=(panel-line)/2,hub=line+2*Math.max(1,px(panel*.018)),travel=(panel-cursor)/2,hole=cursor-2*border;
+ const move=v=>Math.sign(v)*Math.round(Math.abs(v)*travel);
+ const P='rgba(90,90,90,.345)',D='rgba(255,255,255,.847)',C='#fff',out=[];
+ const rect=(x,y,w,h,ink)=>{if(w>0&&h>0)out.push([x,y,w,h,ink])};
+ pos.forEach(([sx,sy],i)=>{
+  const x=x0+i*(panel+gap);
+  const cl=x+travel+move(sx),ct=y0+travel-move(sy),inset=(cursor-dot)/2;
+  // The cross stops at the cursor, so the dot stays clear.
+  const onH=ct<y0+mid+line&&ct+cursor>y0+mid,onV=cl<x+mid+line&&cl+cursor>x+mid;
+  const cut=(from,to,edge,on)=>!on?[from,to]:from<edge?[from,Math.min(to,edge)]:[Math.max(from,edge+cursor),to];
+  const dash=(a,len)=>{
+   const [h0,h1]=cut(x+a,x+a+len,cl,onH),[v0,v1]=cut(y0+a,y0+a+len,ct,onV);
+   rect(h0,y0+mid,h1-h0,line,D);rect(x+mid,v0,line,v1-v0,D);
+  };
+  rect(x,y0,panel,panel,P);
+  for(const [from,to] of [[.015,.13],[.185,.3],[.35,.41]]){
+   const a=px(panel*from),len=px(panel*to)-a;
+   dash(a,len);dash(panel-a-len,len);
+  }
+  dash((panel-hub)/2,hub);
+  rect(cl,ct,cursor,border,C);rect(cl,ct+cursor-border,cursor,border,C);
+  rect(cl,ct+border,border,hole,C);rect(cl+cursor-border,ct+border,border,hole,C);
+  rect(cl+inset,ct+inset,dot,dot,C);
+ });
+ return out;
+}
+
+// Column, row and glyph of the bars of the horizon line: render_horizon() of betaflight_osd.hpp.
+function horizonBars(bf,s,cam,cols,rows){
+ if(!(bf.elems[14][2]&1<<(bf.profile|0))||!cam.hud||bf.previewStats)return [];
+ const [w,x,y,z]=s.quaternion||[1,0,0,0],[col,row]=bf.elems[14],out=[];
+ const [x0,y0]=bf.elems[13],crossed=cam.cross&&(bf.elems[13][2]&1<<(bf.profile|0)),half=bf.crossStyle===2?0:1; // it lies over the line
+ const tenths=(rad,most)=>Math.max(-most,Math.min(most,Math.round(rad*1800/Math.PI)));
+ const bank=tenths(Math.atan2(-2*(x*y+w*z),1-2*(x*x+z*z)),400),climb=tenths(Math.asin(Math.max(-1,Math.min(1,2*(y*z-w*x)))),200);
+ for(let i=-4;i<=4;i++){
+  const ninth=40+Math.trunc(climb/8)-Math.trunc(bank*i/64),c=col+4+i,r=row+Math.floor(ninth/9)-4;
+  if(ninth<0||ninth>81||c<0||c>=cols||r<0||r>=rows||(crossed&&r===y0&&Math.abs(c-x0-1)<=half))continue;
+  out.push([c,r,SYM.AH_BAR_BASE+ninth%9]);
+ }
+ return out;
+}
 function drawOSD(c,s,throttle,rc,cam){
  const bf=ensureBf(cam),W=1280,H=720;
- const grid=_bfCompose(cam,s,throttle,rc,performance.now());
+ const grid=_bfCompose(cam,s,throttle,performance.now());
  const gpxW=grid.cols*BF_CELL_W,gpxH=grid.rows*BF_CELL_H;
  const sc=Math.min(W/gpxW,H/gpxH),cw=BF_CELL_W*sc,ch=BF_CELL_H*sc;
  const ox=(W-gpxW*sc)*0.5,oy=(H-gpxH*sc)*0.5;
+ // Cells begin and end on whole pixels of the screen, as in the game.
+ const k=c.canvas.width/W,aw=BF_CELL_W*BF_ATLAS,ah=BF_CELL_H*BF_ATLAS;
+ const glyph=(g,ink,x,y)=>{
+  const x0=Math.round(x*k),y0=Math.round(y*k);
+  c.drawImage(_bfGetAtlas(bf.font|0,ink),(g%32)*aw,Math.floor(g/32)*ah,aw,ah,x0,y0,Math.round((x+cw)*k)-x0,Math.round((y+ch)*k)-y0);
+ };
  c.save();
- c.imageSmoothingEnabled=false;
- for(let r=0;r<grid.rows;r++){
-  const y=oy+r*ch;
-  for(let col=0;col<grid.cols;col++){
-   const g=grid.glyph[r*grid.cols+col];
-   if(!g||g===32||g>=BF_GLYPHS)continue;
-   const atlas=_bfGetAtlas(bf.font|0,grid.color[r*grid.cols+col]);
-   c.drawImage(atlas,(g%32)*BF_CELL_W,Math.floor(g/32)*BF_CELL_H,BF_CELL_W,BF_CELL_H,ox+col*cw,y,cw,ch);
-  }
+ c.setTransform(1,0,0,1,0,0);
+ c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
+ for(let r=0;r<grid.rows;r++)for(let col=0;col<grid.cols;col++){
+  const g=grid.glyph[r*grid.cols+col];
+  if(g&&g!==32&&g<BF_GLYPHS)glyph(g,grid.color[r*grid.cols+col],ox+col*cw,oy+r*ch);
  }
+ for(const [col,r,g] of horizonBars(bf,s,cam,grid.cols,grid.rows))glyph(g,0,ox+col*cw,oy+r*ch);
  c.restore();
+ if(bfSticksOn(cam)){
+  const [col,row]=bf.elems[BF_STICKS];
+  for(const [x,y,w,h,ink] of bfSticksRects(W,H,bf.format|0,col,row,bf.stickMode,rc,profile?.flightMode===3)){c.fillStyle=ink;c.fillRect(x,y,w,h)}
+ }
 }
 
 function hudStudio(cam,draw,publish){
@@ -577,7 +712,7 @@ function hudStudio(cam,draw,publish){
     '<button type="button" id="bfGridBtn">'+L('Grid','Cuadrícula')+'</button>'+
     '<button type="button" id="bfSafeBtn">'+L('Safe','Margen')+'</button>'+
     '<button type="button" id="bfStatsBtn">'+L('Stats','Stats')+'</button>'+
-    '<button type="button" id="resetOSD">↺ '+L('Reset','Restablecer')+'</button>'+
+    '<button type="button" id="resetOSD">'+L('Reset','Restablecer')+'</button>'+
     '<button type="button" id="practice">'+L('Practice →','Práctica →')+'</button>'+
     '<button type="button" class="primary" id="sendOSD">'+L('Apply to game','Aplicar en el juego')+'</button>'+
    '</div>'+
@@ -588,7 +723,7 @@ function hudStudio(cam,draw,publish){
      '<input type="search" id="bfElemSearch" placeholder="'+L('Search elements…','Filtrar elementos…')+'" aria-label="'+L('Search elements','Filtrar elementos')+'">'+
      '<span class="bfCountBadge" id="bfActiveCount">0/32</span>'+
     '</div>'+
-    '<div class="bfElemHead" id="bfElemHead"><b class="kicker">'+L('ELEMENTS','ELEMENTOS')+'</b><span>P1</span><span>P2</span><span>P3</span></div>'+
+    '<div class="bfElemHead" id="bfElemHead"><b class="kicker">'+L('Elements','Elementos')+'</b><span>P1</span><span>P2</span><span>P3</span></div>'+
     '<div id="bfElemList"></div>'+
    '</aside>'+
    '<div class="bfPreviewCol">'+
@@ -609,7 +744,7 @@ function hudStudio(cam,draw,publish){
        '<button type="button" id="bfNudgeD" title="'+L('Down','Abajo')+'">↓</button>'+
        '<button type="button" id="bfNudgeR" title="'+L('Right','Derecha')+'">→</button>'+
       '</div>'+
-      '<button type="button" id="bfCenterH" class="bfCenterBtn">⇔ '+L('Center H','Centrar H')+'</button>'+
+      '<button type="button" id="bfCenterH" class="bfCenterBtn">'+L('Center H','Centrar H')+'</button>'+
      '</div>'+
      '<p id="osdStatus" class="bfStatus" role="status">'+L('Drag elements on the grid or nudge with arrow keys.','Arrastra elementos en la cuadrícula o ajusta con las flechas.')+'</p>'+
     '</div>'+
@@ -649,7 +784,7 @@ function hudStudio(cam,draw,publish){
   if(id===17)return 4;
   if(id===20)return String(Math.round(Math.hypot(...s.velocity)*(bf.imperial?2.23693629:3.6))).length+1;
   if(id===31)return profile?.flightMode===3?15:8;
-  return (BF_ELEM_BOX[id]||[4,1])[0];
+  return bfElemBox(id,bf.format)[0];
  }
  function centerElemH(id){
   const [cols]=BF_FMT_DIMS[bf.format]||BF_FMT_DIMS[0];
@@ -672,17 +807,55 @@ function hudStudio(cam,draw,publish){
   if(headSpans)headSpans.forEach((sp,idx)=>sp.classList.toggle('activeProf',idx===p));
   document.querySelectorAll('.bfProfCell').forEach(cell=>cell.classList.toggle('activeProf',+cell.dataset.prof===p));
  }
+ // Stick viewer preview: the connected radio when it is mapped, otherwise a slow demo movement.
+ const screen=$('screen'),still=matchMedia('(prefers-reduced-motion: reduce)');
+ let stickFrame=0,dragging=-1;
+ new ResizeObserver((_,seen)=>screen.isConnected?drawPreview():seen.disconnect()).observe(screen);
+ function previewSticks(){
+  if(!bfSticksOn(cam))return [.18,-.22,.08,.42];
+  try{
+   for(const d of Radio.list()){
+    const map=profile.devices?.[d.id],axes=Radio.read(d.index)?.axes;
+    if(!axes||map?.length!==4)continue;
+    const rc=map.map(m=>Radio.normalize(axes[m.axis],m.min,Number.isFinite(m.center)?m.center:(m.min+m.max)/2,m.max,m.invert,m.deadband??0));
+    rc[3]=(rc[3]+1)/2;
+    if(rc.every(Number.isFinite))return rc;
+   }
+  }catch{/* a half set up radio: show the demo */}
+  if(still.matches)return [.18,-.22,.08,.42];
+  const t=performance.now()/1000;
+  return [.6*Math.sin(t*1.3),.5*Math.sin(t*.9+1),.4*Math.sin(t*.7),.45+.25*Math.sin(t*1.1)];
+ }
+ function drawPreview(){
+  const rc=previewSticks();
+  draw(sampleState(),rc[3],rc);
+  if(bf.showGrid)drawGrid();
+  if(!stickFrame&&bfSticksOn(cam))stickFrame=requestAnimationFrame(()=>{stickFrame=0;if(screen.isConnected)drawPreview()});
+ }
+ // The cells, on whole pixels, the two middle lines clearer; while something is dragged, its row and column.
+ function drawGrid(){
+  const c=screen.getContext('2d'),{cols,rows,ox,oy,w,h}=gridRect(),W=screen.width,H=screen.height;
+  const at=(i,n,o,l,size)=>Math.min(size-1,Math.round((o+l*i/n)/100*size));
+  const x=i=>at(i,cols,ox,w,W),y=i=>at(i,rows,oy,h,H);
+  c.save();c.setTransform(1,0,0,1,0,0);
+  if(dragging>=0){
+   const [bw,bh]=bfElemBox(dragging,bf.format),col=bf.elems[dragging][0],row=bf.elems[dragging][1]-bfElemUp(dragging);
+   c.fillStyle='rgba(255,155,94,.13)';
+   c.fillRect(x(col),y(0),x(col+bw)-x(col),y(rows)-y(0));c.fillRect(x(0),y(row),x(cols)-x(0),y(row+bh)-y(row));
+  }
+  c.fillStyle='rgba(255,255,255,.09)';
+  for(let i=0;i<=cols;i++)c.fillRect(x(i),y(0),1,y(rows)-y(0));
+  for(let i=0;i<=rows;i++)c.fillRect(x(0),y(i),x(cols)-x(0),1);
+  c.fillStyle='rgba(255,255,255,.3)';
+  c.fillRect(Math.round(W/2),y(0),1,y(rows)-y(0));c.fillRect(x(0),Math.round(H/2),x(cols)-x(0),1);
+  c.restore();
+ }
  function refresh(){
-  draw(sampleState(),.42,[.18,-.22,.08,.42]);
+  drawPreview();
   const [cols,rows]=BF_FMT_DIMS[bf.format]||BF_FMT_DIMS[0];
   const tgt=$('bfTargets');
   const g=gridRect();
-  tgt.classList.toggle('grid-on',!!bf.showGrid);
   tgt.classList.toggle('safe-on',!!bf.showSafe);
-  if(bf.showGrid){
-   tgt.style.backgroundSize=(g.w/cols)+'% '+(g.h/rows)+'%';
-   tgt.style.backgroundPosition=g.ox+'% '+g.oy+'%';
-  }
   $('bfGridBtn').setAttribute('aria-pressed',String(!!bf.showGrid));
   $('bfSafeBtn').setAttribute('aria-pressed',String(!!bf.showSafe));
   $('bfStatsBtn').setAttribute('aria-pressed',String(!!bf.previewStats));
@@ -703,9 +876,11 @@ function hudStudio(cam,draw,publish){
   for(const row of document.querySelectorAll('.bfElemRow'))row.classList.toggle('selected',+row.dataset.id===selected);
   syncProfileHighlight();
   for(const b of tgt.children){
-   const id=+b.dataset.id,[col,row]=bf.elems[id],[bw,bh]=BF_ELEM_BOX[id]||[4,1];
+   const id=+b.dataset.id,[bw,bh]=bfElemBox(id,bf.format);
+   let [col,row]=bf.elems[id];
+   if(id===BF_STICKS){col=Math.min(col,cols-bw);row=Math.min(row,rows-bh)} // drawn whole, like in the game
    b.style.left=(g.ox+(col/cols)*g.w)+'%';
-   b.style.top=(g.oy+(row/rows)*g.h)+'%';
+   b.style.top=(g.oy+((row-bfElemUp(id))/rows)*g.h)+'%';
    b.style.width=((bw/cols)*g.w)+'%';
    b.style.height=((bh/rows)*g.h)+'%';
    b.classList.toggle('picked',id===selected);
@@ -713,8 +888,9 @@ function hudStudio(cam,draw,publish){
  }
  function moveElem(id,col,row){
   const [cols,rows]=BF_FMT_DIMS[bf.format]||BF_FMT_DIMS[0];
-  bf.elems[id][0]=Math.max(0,Math.min(cols-1,Math.round(col)));
-  bf.elems[id][1]=Math.max(0,Math.min(rows-1,Math.round(row)));
+  const up=bfElemUp(id),[bw,bh]=up||id===BF_STICKS?bfElemBox(id,bf.format):[1,1];
+  bf.elems[id][0]=Math.max(0,Math.min(cols-bw,Math.round(col)));
+  bf.elems[id][1]=Math.max(up,Math.min(rows-bh+up,Math.round(row)));
   refresh();
  }
  function buildTargets(){
@@ -726,15 +902,25 @@ function hudStudio(cam,draw,publish){
    if(i===13&&!cam.cross)continue;
    const b=document.createElement('button');
    b.dataset.id=i;b.title=BF_ELEM_NAMES[i];b.setAttribute('aria-label',BF_ELEM_NAMES[i]);
-   b.onpointerdown=e=>{selected=i;refresh();b.setPointerCapture(e.pointerId)};
+   b.style.zIndex=i===14||i===15?0:1; // the big ones do not cover what is inside
+   if(i===15)b.style.clipPath='polygon(0 0,13.4% 0,13.4% 100%,86.6% 100%,86.6% 0,100% 0,100% 100%,0 100%)'; // only its two sides
+   const cell=e=>{
+    const r=tgt.getBoundingClientRect(),g=gridRect();
+    return [(((e.clientX-r.left)/r.width)*100-g.ox)/g.w*g.cols,(((e.clientY-r.top)/r.height)*100-g.oy)/g.h*g.rows];
+   };
+   let grab=[0,0]; // it stays under the point where it was picked up
+   b.onpointerdown=e=>{
+    if(e.button)return;
+    const [x,y]=cell(e),[bw,bh]=bfElemBox(i,bf.format),g=gridRect(),big=i===BF_STICKS;
+    grab=[x-(big?Math.min(bf.elems[i][0],g.cols-bw):bf.elems[i][0]),y-(big?Math.min(bf.elems[i][1],g.rows-bh):bf.elems[i][1])];
+    selected=dragging=i;b.setPointerCapture(e.pointerId);refresh();
+   };
    b.onpointermove=e=>{
     if(!b.hasPointerCapture(e.pointerId))return;
-    const r=tgt.getBoundingClientRect(),g=gridRect();
-    const gx=(((e.clientX-r.left)/r.width)*100-g.ox)/g.w*g.cols;
-    const gy=(((e.clientY-r.top)/r.height)*100-g.oy)/g.h*g.rows;
-    moveElem(i,gx-0.5,gy-0.5);
+    const [x,y]=cell(e),[c0,r0]=bf.elems[i];
+    if(Math.round(x-grab[0])!==c0||Math.round(y-grab[1])!==r0)moveElem(i,x-grab[0],y-grab[1]);
    };
-   b.onlostpointercapture=persist;
+   b.onlostpointercapture=()=>{dragging=-1;refresh();persist()};
    b.onkeydown=e=>{
     if(!e.key.startsWith('Arrow'))return;
     e.preventDefault();selected=i;
@@ -835,7 +1021,7 @@ function hudStudio(cam,draw,publish){
   txtRow(gid,L('Craft name','Nombre dron'),bf.craft,'bf-craft',v=>{bf.craft=v;persist();refresh()});
   txtRow(gid,L('Pilot name','Piloto'),bf.pilot,'bf-pilot',v=>{bf.pilot=v;persist();refresh()});
   const cBtn=document.createElement('button');cBtn.type='button';cBtn.id='bfCenterCraft';cBtn.className='bfCenterCraftBtn';
-  cBtn.textContent='⇔ '+L('Center craft name','Centrar nombre dron');
+  cBtn.textContent=''+L('Center craft name','Centrar nombre dron');
   cBtn.onclick=()=>{selected=10;centerElemH(10)};
   gid.append(cBtn);
  }

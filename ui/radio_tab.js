@@ -5,7 +5,7 @@
  * and Live Raw USB HID Inspector. */
 
 (function () {
-  const CH_COLORS = ['#f8f6ff', '#ff86ae', '#75eddf', '#ffcd73'];
+  const CH_COLORS = [channelColors[3], channelColors[2], channelColors[0], channelColors[1]];
   const STICK_MODES = {
     1: { lx: 2, ly: 1, rx: 0, ry: 3 }, // Left: Yaw/Pitch, Right: Roll/Throttle
     2: { lx: 2, ly: 3, rx: 0, ry: 1 }, // Left: Yaw/Throttle, Right: Roll/Pitch (default)
@@ -18,43 +18,43 @@
     {
       id: 'arm',
       title: L('Arm / Disarm', 'Armar / Desarmar'),
-      hint: L('Button toggle or 2-pos switch (High=Arm)', 'Botón o interruptor 2 pos (Alto=Armar)'),
+      hint: L('A button changes it with each press; a switch arms when up', 'Un botón lo cambia con cada pulsación; un interruptor arma arriba'),
       kind: '2pos'
     },
     {
       id: 'turtle',
       title: L('Turtle / Right Drone', 'Turtle / Enderezar'),
-      hint: L('Button or momentary switch (cmd 2)', 'Botón o interruptor momentáneo (cmd 2)'),
+      hint: L('Puts the drone back on its feet', 'Pone el dron otra vez de pie'),
       kind: 'edge'
     },
     {
       id: 'respawn',
       title: L('Respawn', 'Reaparecer'),
-      hint: L('Button or momentary switch (cmd 1)', 'Botón o interruptor momentáneo (cmd 1)'),
+      hint: L('Back to the start, repaired', 'Vuelve al inicio, reparado'),
       kind: 'edge'
     },
     {
       id: 'set_spawn',
       title: L('Set Spawn Here', 'Fijar spawn aquí'),
-      hint: L('Button or switch edge (cmd 5)', 'Botón o flanco interruptor (cmd 5)'),
+      hint: L('The place to respawn', 'El sitio donde reapareces'),
       kind: 'edge'
     },
     {
       id: 'flight_mode',
       title: L('Flight Mode', 'Modo de vuelo'),
-      hint: L('3-pos axis (Acro/Horizon/Angle) or cycle btn', 'Eje 3 pos (Acro/Horizon/Angle) o botón'),
+      hint: L('3-position switch, or a button that goes round', 'Interruptor de 3 posiciones, o un botón que va pasando'),
       kind: '3pos'
     },
     {
       id: 'cycle_pid',
       title: L('Cycle PID Profile', 'Cambiar perfil PID'),
-      hint: L('Button or switch edge (cmd 4)', 'Botón o flanco interruptor (cmd 4)'),
+      hint: L('Next PID profile', 'Siguiente perfil de PID'),
       kind: 'edge'
     },
     {
       id: 'cycle_osd',
       title: L('Cycle OSD Profile', 'Cambiar perfil OSD'),
-      hint: L('Button or switch edge (cmd 3)', 'Botón o flanco interruptor (cmd 3)'),
+      hint: L('Next OSD profile', 'Siguiente perfil de OSD'),
       kind: 'edge'
     }
   ];
@@ -150,7 +150,18 @@
       if (!Object.keys(profile.aux[devKey]).length) delete profile.aux[devKey];
     }
     persist();
+    sendAux(devKey);
   }
+
+  // The pilot in flight takes the change at once.
+  function sendAux(devKey) {
+    if (location.port !== '8765') return;
+    fetch('/launcher/aux', { method: 'POST', headers: { 'X-FPVI-Client': 'hangar', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [devKey]: profile.aux[devKey] || {} }), signal: AbortSignal.timeout(3000) }).catch(() => {});
+  }
+
+  // A switch keeps its position and is read as it is; with a button each press changes. Only matters here.
+  const HOLDS = ['arm', 'flight_mode'];
 
   function formatAuxBinding(b) {
     if (!b || typeof b !== 'object') return L('Unassigned', 'Sin asignar');
@@ -160,12 +171,16 @@
   }
 
   function evalAuxState(slot, binding, pad) {
-    if (!binding || !pad) return { label: L('IDLE', 'REPOSO'), cls: '' };
+    if (!binding || !pad) return { label: L('Idle', 'Reposo'), cls: '' };
     if (binding.kind === 'button') {
       const v = pad.buttons[binding.index] ?? 0;
+      if (binding.hold && slot.id === 'arm')
+        return v > 0.5
+          ? { label: L('HIGH · ARMED', 'ALTO · ARMADO'), cls: 'on' }
+          : { label: L('LOW · DISARMED', 'BAJO · DESARMADO'), cls: 'hot' };
       return v > 0.5
-        ? { label: L('ACTIVE', 'ACTIVO'), cls: 'on' }
-        : { label: L('IDLE', 'REPOSO'), cls: '' };
+        ? { label: L('Active', 'Activo'), cls: 'on' }
+        : { label: L('Idle', 'Reposo'), cls: '' };
     }
     if (binding.kind === 'axis') {
       const raw = pad.axes[binding.axis];
@@ -190,7 +205,7 @@
       if (u <= -0.33) return { label: L('LOW', 'BAJO'), cls: '' };
       return { label: L('MID', 'MED'), cls: 'warn' };
     }
-    return { label: L('IDLE', 'REPOSO'), cls: '' };
+    return { label: L('Idle', 'Reposo'), cls: '' };
   }
 
   function applyPreset(kind) {
@@ -409,7 +424,7 @@
     host.innerHTML =
       '<div class="rsWizardCard">' +
         '<div class="rsWizHead">' +
-          '<div><span class="kicker">' + L('GUIDED RADIO WIZARD · v1.0.0', 'ASISTENTE GUIADO DE EMISORA · v1.0.0') + '</span><h3>' + meta.title + '</h3></div>' +
+          '<div><span class="kicker">' + L('Guided radio wizard', 'Asistente guiado de emisora') + '</span><h3>' + meta.title + '</h3></div>' +
           '<div class="rsWizSteps">' +
             [0, 1, 2, 3, 4, 5].map(s =>
               '<span class="rsWizDot ' + (s === wizard.step ? 'active' : s < wizard.step ? 'done' : '') + '">' + (s + 1) + '</span>'
@@ -596,8 +611,18 @@
       const v = pad.buttons[i] ?? 0;
       const base = auxListen.baseButtons[i] ?? 0;
       if (v > 0.5 && base <= 0.5) {
-        saveAuxBinding(key, auxListen.slotId, { kind: 'button', index: i });
-        const slotId = auxListen.slotId;
+        const slotId = auxListen.slotId, binding = { kind: 'button', index: i };
+        if (device.standard) binding.std = true;
+        saveAuxBinding(key, slotId, binding);
+        // Still down after a moment: that is a switch, not a button.
+        if (HOLDS.includes(slotId)) {
+          const pad = device.index, name = key;
+          setTimeout(() => {
+            if (profile.aux?.[name]?.[slotId] !== binding || !((Radio.read(pad)?.buttons[i] ?? 0) > 0.5)) return;
+            saveAuxBinding(name, slotId, { ...binding, hold: true });
+            if ($('rsAuxGrid')) window.radioTab();
+          }, 1200);
+        }
         const slotObj = AUX_SLOTS().find(s => s.id === slotId);
         const slotTitle = slotObj ? slotObj.title : slotId;
         auxListen = null;
@@ -619,7 +644,7 @@
       }
     }
     if (bestAx >= 0 && bestD > 0.55) {
-      saveAuxBinding(key, auxListen.slotId, { kind: 'axis', axis: bestAx, min: -1, max: 1, invert: false });
+      saveAuxBinding(key, auxListen.slotId, { kind: 'axis', axis: bestAx, min: -1, max: 1, invert: false, ...(device.standard ? { std: true } : {}) });
       const slotId = auxListen.slotId;
       const slotObj = AUX_SLOTS().find(s => s.id === slotId);
       const slotTitle = slotObj ? slotObj.title : slotId;
@@ -649,7 +674,7 @@
           '<div class="rsTopBar">' +
             '<div class="rsDevGroup">' +
               '<select id="pad" aria-label="' + L('Device', 'Dispositivo') + '"><option>' + L('Waiting for a radio or gamepad', 'Esperando emisora o mando') + '</option></select>' +
-              '<div class="rsMetaPills"><span class="rsPill">v1.0.0</span><span class="rsPill warn">' + L('NO DEVICE', 'SIN DISPOSITIVO') + '</span></div>' +
+              '<div class="rsMetaPills"><span class="rsPill warn">' + L('No device', 'Sin dispositivo') + '</span></div>' +
             '</div>' +
           '</div>' +
           '<div class="rsEmpty">' +
@@ -679,14 +704,14 @@
           '<div class="rsDevGroup">' +
             '<select id="pad" aria-label="' + L('Device', 'Dispositivo') + '"></select>' +
             '<div class="rsMetaPills">' +
-              '<span class="rsPill on">v1.0.0</span>' +
+              '' +
               '<span class="rsPill">' + device.axes + ' AX</span>' +
               '<span class="rsPill">' + device.buttons + ' BTN</span>' +
               '<span class="rsPill" id="rsPollPill">— Hz</span>' +
             '</div>' +
           '</div>' +
           '<div class="rsTopActions">' +
-            '<button type="button" id="rsWizardOpen" class="rsWizardBtn">✦ ' + L('Guided Radio Wizard', 'Asistente guiado de Emisora') + '</button>' +
+            '<button type="button" id="rsWizardOpen" class="rsWizardBtn">' + L('Guided Radio Wizard', 'Asistente guiado de Emisora') + '</button>' +
           '</div>' +
         '</div>' +
 
@@ -696,7 +721,7 @@
         // Stick Modes & Quick Presets Strip
         '<div class="rsControlStrip">' +
           '<div class="rsStripGroup">' +
-            '<span class="kicker">' + L('STICK MODE', 'MODO STICKS') + '</span>' +
+            '<span class="kicker">' + L('Stick mode', 'Modo de sticks') + '</span>' +
             '<div class="seg rsModeSeg" role="group" aria-label="' + L('Stick Mode', 'Modo de sticks') + '">' +
               [1, 2, 3, 4].map(m =>
                 '<button type="button" data-stick-mode="' + m + '" aria-pressed="' + (m === stickMode) + '">' + L('Mode ', 'Modo ') + m + '</button>'
@@ -704,7 +729,7 @@
             '</div>' +
           '</div>' +
           '<div class="rsStripGroup">' +
-            '<span class="kicker">' + L('QUICK PRESETS', 'PRESETS RÁPIDOS') + '</span>' +
+            '<span class="kicker">' + L('Quick presets', 'Presets rápidos') + '</span>' +
             '<div class="rsPresetRow">' +
               '<button type="button" class="rsPresetBtn" id="presetAetr">EdgeTX AETR (0%)</button>' +
               '<button type="button" class="rsPresetBtn" id="presetTaer">EdgeTX TAER (0%)</button>' +
@@ -749,7 +774,7 @@
               '</div>' +
             '</div>' +
             '<div class="rsGimbalActions">' +
-              '<button type="button" id="rsSubtrim">⊕ ' + L('Subtrim', 'Subtrim') + '</button>' +
+              '<button type="button" id="rsSubtrim">' + L('Subtrim', 'Subtrim') + '</button>' +
               '<button type="button" id="cal">' + L('Calibrate', 'Calibrar') + '</button>' +
               '<button type="button" id="rec">' + L('Record CSV', 'Grabar CSV') + '</button>' +
             '</div>' +
@@ -798,7 +823,7 @@
         '<div class="rsCard">' +
           '<div class="rsCardHead">' +
             '<h3>' + L('AUX Switches & Buttons Mapper', 'Mapeo de interruptores AUX y botones') + '</h3>' +
-            '<span class="kicker">' + L('BUTTONS & 2/3-POS SWITCHES', 'BOTONES Y PALANCAS 2/3 POS') + '</span>' +
+            '<span class="kicker">' + L('Buttons and 2/3-position switches', 'Botones y palancas de 2/3 posiciones') + '</span>' +
           '</div>' +
           '<div class="rsAuxGrid" id="rsAuxGrid">' +
             auxSlots.map(slot => {
@@ -808,9 +833,14 @@
                 '<div class="rsAuxCard' + (isListening ? ' listening' : '') + '" data-aux-card="' + slot.id + '">' +
                   '<div class="rsAuxTop">' +
                     '<div><div class="rsAuxTitle">' + slot.title + '</div><div class="rsAuxHint">' + slot.hint + '</div></div>' +
-                    '<span class="rsPill" id="rsAuxState_' + slot.id + '">' + L('IDLE', 'REPOSO') + '</span>' +
+                    '<span class="rsPill" id="rsAuxState_' + slot.id + '">' + L('Idle', 'Reposo') + '</span>' +
                   '</div>' +
                   '<div class="rsAuxBindVal"><span>' + (isListening ? L('Flip switch or press button…', 'Mueve interruptor o pulsa botón…') : formatAuxBinding(b)) + '</span></div>' +
+                  (b && b.kind === 'button' && HOLDS.includes(slot.id)
+                    ? '<div class="seg rsAuxKind" role="group" aria-label="' + L('Kind', 'Tipo') + '">' +
+                        [[0, L('Button', 'Botón'), L('Each press changes it', 'Cada pulsación lo cambia')], [1, L('Switch', 'Interruptor'), L('Follows its position', 'Sigue su posición')]].map(([v, t, h]) =>
+                          '<button type="button" data-aux-hold="' + slot.id + '" data-val="' + v + '" title="' + h + '" aria-pressed="' + (!!b.hold === !!v) + '">' + t + '</button>').join('') + '</div>'
+                    : '') +
                   '<div class="rsAuxBtns">' +
                     '<button type="button" data-aux-bind="' + slot.id + '">' + (isListening ? L('Cancel', 'Cancelar') : L('Bind', 'Asignar')) + '</button>' +
                     '<button type="button" class="clear" data-aux-clear="' + slot.id + '"' + (b ? '' : ' disabled') + '>' + L('Clear', 'Borrar') + '</button>' +
@@ -825,7 +855,7 @@
         '<div class="rsCard">' +
           '<div class="rsCardHead">' +
             '<h3>' + L('Live Raw USB HID Inspector & Diagnostics', 'Inspector USB HID en vivo y diagnóstico') + '</h3>' +
-            '<span class="kicker">RAW -1.000 .. +1.000</span>' +
+            '<span class="kicker">-1.000 … +1.000</span>' +
           '</div>' +
           '<div class="rsRawGrid">' +
             '<div class="rsRawAxes" id="rsRawAxes">' +
@@ -986,6 +1016,13 @@
           baseButtons: pad ? pad.buttons.slice() : [],
           baseAxes: pad ? pad.axes.slice() : []
         };
+        window.radioTab();
+      };
+    });
+    document.querySelectorAll('[data-aux-hold]').forEach(btn => {
+      btn.onclick = () => {
+        const { hold, ...rest } = profile.aux[key][btn.dataset.auxHold];
+        saveAuxBinding(key, btn.dataset.auxHold, btn.dataset.val === '1' ? { ...rest, hold: true } : rest);
         window.radioTab();
       };
     });

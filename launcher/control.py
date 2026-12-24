@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Starts or stops the FPVI pilot and selected game launcher.
 
-Invoked by the local bridge: control.py stop|start|launch.
+Invoked by the local bridge: control.py stop|start|launch, and control.py ask for the
+questions of the Dashboard (JSON on stdin, JSON on stdout).
 """
 import json
 import os
@@ -27,6 +28,9 @@ sys.dont_write_bytecode = True
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(RAIZ / "launcher"), str(RAIZ / "pilot")]
 import builds  # noqa: E402
+import folders  # noqa: E402
+import update  # noqa: E402
+import views  # noqa: E402
 import fpvi_pilot as fp  # noqa: E402
 
 BIEN, USO, NO_PARA, SIN_PILOTO, SIN_JUEGO, OCUPADO, SIN_BUILD, SIN_TECLA = 0, 2, 3, 4, 5, 6, 7, 8
@@ -34,6 +38,7 @@ PUENTE = fp.SERVIDOR
 PLAZO_PARADA = 8     # s: pilot may take ~1.5 s to close /game
 PLAZO_INICIO = 8     # s until pilot connects to bridge
 PLAZO_JUEGO = 2      # s during which launcher exit counts as startup failure
+PLAZO_INI = 10       # s for open-windows.sh to write fpvi_vodka.ini
 MAX_PERFIL = 64 * 1024
 GAMESIR = "GameSir T4 Kaleid"
 # Free FPVI camera keys for Vodka and LARP (Vodka uses F5-F10; F7 is its first-person view).
@@ -94,7 +99,7 @@ def _win_audio_pid_file():
 
 
 def _find_win_audio_exe():
-    for rel in ("audio/build-win/fpvi_sonido.exe", "audio/fpvi_sonido.exe"):
+    for rel in ("audio/build-win/fpvi_sound.exe", "audio/fpvi_sound.exe"):
         p = RAIZ / rel
         if p.is_file():
             return p
@@ -120,7 +125,7 @@ def _win_orphan_audio():
             [
                 "powershell", "-NoProfile", "-Command",
                 "Get-CimInstance Win32_Process | "
-                "Where-Object { $_.Name -eq 'fpvi_sonido.exe' } | "
+                "Where-Object { $_.Name -eq 'fpvi_sound.exe' } | "
                 "ForEach-Object { $_.ProcessId }",
             ],
             stderr=subprocess.DEVNULL,
@@ -199,7 +204,8 @@ def pilotos():
 def lanzadores():
     if IS_WIN:
         return []
-    return [p for p in procesos() if guion(p, "bash") == RAIZ / "volar-gta.sh"]
+    # The second is its name up to 1.2.0: a session may still be open while its files are updated.
+    return [p for p in procesos() if guion(p, "bash") in (RAIZ / "fly-gta.sh", RAIZ / "volar-gta.sh")]
 
 
 def _win_pid_alive(pid):
@@ -270,7 +276,7 @@ def juego_abierto():
                     if _is_game_exe_name(os.path.basename(a.replace("\\", "/"))):
                         return True
         script = guion(p, "bash")
-        if script and script.name in ("pengvin-play.sh", "abrir-pengvin.sh", "abrir-windows.sh", "play.sh"):
+        if script and script.name in ("pengvin-play.sh", "open-pengvin.sh", "open-windows.sh", "play.sh"):
             return True
     return False
 
@@ -516,6 +522,11 @@ def _fallback_gamepad(conectados):
         elif is_di and len(codigos) == 6:
             # 6-axis HID DirectInput gamepad (e.g. DS4/DualSense): [0=X(LX), 1=Y(LY), 2=Z(RX), 3=Rx(L2), 4=Ry(R2), 5=Rz(RY)].
             roll_ax, pitch_ax, yaw_ax, gas_ax = 2, 5, 0, 1
+        elif not IS_WIN and 0 in codigos and 1 in codigos and ((3 in codigos and 4 in codigos) or (2 in codigos and 5 in codigos)):
+            # The kernel says which axis is which. A controller without analogue triggers, as the Switch Pro, has
+            # none between its sticks: the right one is then 2 and 3, not 3 and 4.
+            right = (3, 4) if 3 in codigos and 4 in codigos else (2, 5)
+            roll_ax, pitch_ax, yaw_ax, gas_ax = (codigos.index(c) for c in (*right, 0, 1))
         elif len(codigos) >= 5:
             # Standard joydev / Linux gamepad: 0=LX, 1=LY, 3=RX, 4=RY.
             roll_ax, pitch_ax, yaw_ax, gas_ax = 3, 4, 0, 1
@@ -557,10 +568,14 @@ def _fallback_edgetx(conectados, allow_gamepads=True):
     return None
 
 
-def preparar_perfil(estricto=False):
-    """Write build/launcher-active.json and return (path, pilot_args, warnings)."""
+def preparar_perfil(estricto=False, conectados=None, aux=None):
+    """Write build/launcher-active.json and return (path, pilot_args, warnings).
+
+    The pilot calls it as well, when its controller has been unplugged: with those it may take and
+    the button bindings that have changed since it started, if any.
+    """
     serie = fp.cargar_perfil(RAIZ / "profiles/GameSir-Mode2.json")
-    conectados, avisos = mandos(), []
+    conectados, avisos = mandos() if conectados is None else conectados, []
     try:
         perfil = leer_exportado(RAIZ / "build/launcher-profile.json")
     except fp.Fallo as e:
@@ -570,6 +585,8 @@ def preparar_perfil(estricto=False):
         perfil = None
     if perfil is None:
         perfil = serie
+    if aux is not None:
+        perfil = {**perfil, "aux": aux}
     elegido = dispositivo_compatible(perfil, conectados)
     usando_edgetx = False
     if not elegido:
@@ -606,11 +623,14 @@ def preparar_perfil(estricto=False):
     raw_aux = perfil.get("aux")
     dev_aux = None
     if isinstance(raw_aux, dict):
-        if isinstance(raw_aux.get(ident), dict) and raw_aux[ident]:
-            dev_aux = raw_aux[ident]
+        # The browser may give the same controller another name than the calibration has.
+        claves = [k for k in raw_aux if isinstance(raw_aux[k], dict) and raw_aux[k]]
+        aux_id = ident if ident in claves else max(claves, key=lambda k: _ident_matches(k, nombre, ruta_js), default=None)
+        if aux_id is not None and (aux_id == ident or _ident_matches(aux_id, nombre, ruta_js)):
+            dev_aux = raw_aux[aux_id]
     perfil = {**perfil, "devices": {ident: perfil["devices"][ident]}}
     if dev_aux:
-        perfil["aux"] = {ident: dev_aux}
+        perfil["aux"] = {aux_id: dev_aux}
     elif "aux" in perfil:
         perfil.pop("aux", None)
 
@@ -626,9 +646,9 @@ def preparar_perfil(estricto=False):
         os.replace(provisional, destino)
     finally:
         provisional.unlink(missing_ok=True)
-    opciones = ["--js", ruta_js, "--wait-low", "--gate-world"]
+    opciones = ["--js", ruta_js, "--wait-low", "--gate-world", "--hot-plug"]
     if nombre == GAMESIR:
-        opciones += ["--right-button", "9", "--reset-button", "10"]
+        opciones += ["--right-button", "9", "--reset-button", "10", "--view-button", "3"]
     elif not dev_aux:
         avisos.append("Este mando vuela sin botones de enderezar ni de reinicio.")
     return destino, opciones, avisos
@@ -781,7 +801,7 @@ def iniciar():
         _win_pid_file().write_text(str(proceso.pid), encoding="utf-8")
         audio_exe = _find_win_audio_exe()
         if audio_exe is not None and _win_audio_enabled(perfil):
-            audio_log = RAIZ / "build/sonido.log"
+            audio_log = RAIZ / "build/sound.log"
             audio_proc = abrir_proceso(
                 [str(audio_exe), "--shm-tune"],
                 audio_log,
@@ -789,7 +809,7 @@ def iniciar():
             )
             _win_audio_pid_file().write_text(str(audio_proc.pid), encoding="utf-8")
     else:
-        proceso = abrir_proceso([str(RAIZ / "volar-gta.sh"), str(perfil), *opciones], registro,
+        proceso = abrir_proceso([str(RAIZ / "fly-gta.sh"), str(perfil), *opciones], registro,
                                 FPVI_PUENTE_ACTIVO="1")
     fin = time.monotonic() + PLAZO_INICIO
     while time.monotonic() < fin:
@@ -835,7 +855,21 @@ def _detect_vise_plugins_dir(exe_dir):
     return exe_dir / plugins_rel
 
 
-def _stage_windows_mods(exe_path, familia, tecla):
+def _stage_models(target):
+    """The 3D models next to the plugin: those made on this computer, or else those of the package."""
+    chosen = os.environ.get("FPVI_MODELS_DIR", "").strip()
+    folders = [Path(chosen)] if chosen else [RAIZ / "build/models", RAIZ / "plugins/vodka/models"]
+    source = next((d for d in folders if any(d.glob("*.ztyp"))), None)
+    if source is None:
+        return
+    (target / "models").mkdir(parents=True, exist_ok=True)
+    for f in [*source.glob("*.zdr"), *source.glob("*.ztyp")]:
+        to = target / "models" / f.name
+        if not to.is_file() or to.read_bytes() != f.read_bytes():
+            shutil.copy2(f, to)
+
+
+def _stage_windows_mods(exe_path, familia, tecla, ident=None):
     """Stage FPVI ASI plugin(s) and fpvi_vodka.ini on native Windows (supporting VISE or standalone host)."""
     host = _find_asi(builds.ASI_HOST_CANDIDATES)
     plugin = _find_asi(builds.ASI_PLUGIN_CANDIDATES)
@@ -854,6 +888,8 @@ def _stage_windows_mods(exe_path, familia, tecla):
     if not replaced:
         out_lines.append(f"key={tecla}")
     ini_body = "\n".join(out_lines) + "\n"
+    if ident:
+        ini_body = views.ini_with(ini_body, views.windows_values(ident))
 
     vise_plugins = _detect_vise_plugins_dir(exe_path.parent)
     if vise_plugins is not None:
@@ -861,6 +897,7 @@ def _stage_windows_mods(exe_path, familia, tecla):
             vise_plugins.mkdir(parents=True, exist_ok=True)
             shutil.copy2(plugin, vise_plugins / "fpvi_vodka.asi")
             (vise_plugins / "fpvi_vodka.ini").write_text(ini_body, encoding="utf-8")
+            _stage_models(vise_plugins)
             # Remove standalone fpvi_host.asi so VISE hosts fpvi_vodka.asi directly (with native D3D12 overlay).
             for stale in (vise_plugins / "fpvi_host.asi", exe_path.parent / "mods/fpvi_host.asi",
                           exe_path.parent / "mods/fpvi_vodka.asi", exe_path.parent / "mods/fpvi_vodka.ini"):
@@ -887,6 +924,7 @@ def _stage_windows_mods(exe_path, familia, tecla):
     shutil.copy2(host, target / "fpvi_host.asi")
     shutil.copy2(plugin, target / "fpvi_vodka.asi")
     (target / "fpvi_vodka.ini").write_text(ini_body, encoding="utf-8")
+    _stage_models(target)
     return target, extra_env
 
 
@@ -983,11 +1021,11 @@ def elegir_juego():
         perfil = leer_exportado(RAIZ / "build/launcher-profile.json") or {}
         ident = perfil.get("buildId")
     except fp.Fallo:
-        return RAIZ / "abrir-pengvin.sh", {}
+        return RAIZ / "open-pengvin.sh", {}
     if ident in (None, "", "auto"):
         if IS_WIN:
             raise Error(SIN_BUILD, "Select a Vodka or LARP build first.")
-        return RAIZ / "abrir-pengvin.sh", {}
+        return RAIZ / "open-pengvin.sh", {}
     build = builds.elegir(ident) if isinstance(ident, str) else None
     if not build or build["family"] not in ("PengVIn", "Vodka", "LARP"):
         raise Error(SIN_BUILD, "La versión del juego elegida ya no está o no es compatible.")
@@ -998,9 +1036,11 @@ def elegir_juego():
         familia = build["family"].lower()
         if IS_WIN:
             return Path(build["real"]), {"FPVI_EXE": str(build["real"]),
+                                         "FPVI_BUILD": build.get("id") or "",
                                          "FPVI_FAMILIA": familia,
                                          "FPVI_TECLA": tecla}
-        return RAIZ / "abrir-windows.sh", {"FPVI_EXE": str(build["real"]),
+        return RAIZ / "open-windows.sh", {"FPVI_EXE": str(build["real"]),
+                                           "FPVI_BUILD": build.get("id") or "",
                                            "FPVI_FAMILIA": familia,
                                            "FPVI_TECLA": tecla}
     if IS_WIN:
@@ -1008,7 +1048,7 @@ def elegir_juego():
     entorno = {"PENGVIN_EXE": str(build["real"])}
     if build["home"]:
         entorno["PENGVIN_HOME"] = str(build["home"])
-    return RAIZ / "abrir-pengvin.sh", entorno
+    return RAIZ / "open-pengvin.sh", entorno
 
 
 def lanzar_todo():
@@ -1020,6 +1060,34 @@ def lanzar_todo():
     return abrir_juego()
 
 
+def _staged_inis(exe):
+    """Copies of fpvi_vodka.ini that open-windows.sh may make, with what tells a new one apart."""
+    out = {}
+    for p in (Path(exe).parent / "mods/fpvi_vodka.ini", RAIZ / "build/solo-mods-windows/fpvi_vodka.ini"):
+        try:
+            st = p.stat()
+            out[p] = (st.st_mtime_ns, st.st_ino, st.st_size)
+        except OSError:
+            out[p] = None
+    return out
+
+
+def _apply_views(proceso, exe, ident, antes):
+    """The script copies the ini as shipped. Put the user's choices in it, long before Wine reads it."""
+    fin, previo = time.monotonic() + PLAZO_INI, antes
+    while time.monotonic() < fin:
+        ahora = _staged_inis(exe)
+        for p, stamp in ahora.items():
+            # New, not empty and the same as a moment ago: sed has finished with it.
+            if stamp and stamp[2] and stamp != antes[p] and stamp == previo[p]:
+                views.apply_to_ini(p, ident)
+                return
+        if proceso.poll() is not None:
+            return
+        previo = ahora
+        time.sleep(0.03)
+
+
 def abrir_juego():
     if juego_abierto():
         return "El juego ya estaba abierto."
@@ -1028,7 +1096,7 @@ def abrir_juego():
     if IS_WIN:
         familia = entorno["FPVI_FAMILIA"]
         tecla = entorno["FPVI_TECLA"]
-        _, extra_env = _stage_windows_mods(guion_juego, familia, tecla)
+        _, extra_env = _stage_windows_mods(guion_juego, familia, tecla, entorno.get("FPVI_BUILD"))
         launch_cmd, launch_cwd, launch_env, launch_msg = _build_windows_launch(guion_juego, familia)
         win_env = {
             **entorno,
@@ -1050,7 +1118,14 @@ def abrir_juego():
             )
         return launch_msg
 
+    exe, ident = entorno.get("FPVI_EXE"), entorno.get("FPVI_BUILD")
+    antes = _staged_inis(exe) if ident else None
     proceso = abrir_proceso([str(guion_juego)], registro, **entorno)
+    if ident:
+        try:
+            _apply_views(proceso, exe, ident, antes)
+        except (views.Bad, OSError) as e:
+            print(f"fpvi_vodka.ini: {e}", file=sys.stderr)
     try:
         proceso.wait(PLAZO_JUEGO)
     except subprocess.TimeoutExpired:
@@ -1100,10 +1175,51 @@ def _release_lock(lock):
         os.close(lock)
 
 
+def ask(raw):
+    """Answer one question of the Dashboard. Never starts or stops the pilot or the game."""
+    try:
+        q = json.loads(raw)
+    except (ValueError, RecursionError):
+        q = None
+    if not isinstance(q, dict):
+        return {"error": "bad_request"}
+    what, path = q.get("ask"), q.get("path")
+    if path is not None and not isinstance(path, str):
+        return {"error": "bad_request"}
+    if what == "folders":
+        return folders.listing(path)
+    if what == "choose":
+        return folders.choose(path, q.get("lang") == "es")
+    if what == "update":
+        install = q.get("install")
+        if install is not None and not isinstance(install, str):
+            return {"error": "bad_request"}
+        return update.ask(install, juego_abierto)
+    if what == "views":
+        change = q.get("set")
+        if change is None:
+            return views.ask(q.get("build"), None, juego_abierto())
+        cerrojo = None
+        try:
+            # A launch in progress is copying these files.
+            cerrojo = _acquire_lock()
+            return views.ask(q.get("build"), change, juego_abierto())
+        except Error:
+            return {"error": "busy"}
+        finally:
+            _release_lock(cerrojo)
+    return {"error": "bad_request"}
+
+
 def main(argv):
+    if argv == ["ask"]:
+        answer = ask(sys.stdin.buffer.read(16 * 1024 + 1))
+        # Names as they are: the bridge does not read \\u escapes, and an accent would lose the answer.
+        sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+        return BIEN
     acciones = {"stop": detener, "start": iniciar, "launch": lanzar_todo}
     if len(argv) != 1 or argv[0] not in acciones:
-        print("Uso: control.py stop|start|launch", file=sys.stderr)
+        print("Uso: control.py stop|start|launch|ask", file=sys.stderr)
         return USO
     cerrojo = None
     try:

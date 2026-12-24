@@ -8,7 +8,7 @@ This module (`fpvi_host.cpp` and compiled `fpvi_host.asi`) is licensed under the
 
 ## Building from Source (MinGW-w64)
 
-Requires `x86_64-w64-mingw32-g++` and the VISE plugin SDK headers (`vise.h`, plugin ABI 1.8 — not bundled here):
+Requires `x86_64-w64-mingw32-g++` and the VISE plugin SDK headers (`vise.h`, plugin ABI 1.8 or newer — not bundled here):
 
 ```sh
 x86_64-w64-mingw32-g++ \

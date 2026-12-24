@@ -86,11 +86,11 @@ if type(blades) is int and 2<=blades<=6:
 print(*vals)
 PY
 ) || niveles=
-if [[ -n $niveles && -f audio/sonido.sh && -x audio/sonido.sh ]]; then
+if [[ -n $niveles && -f audio/sound.sh && -x audio/sound.sh ]]; then
  read -r volumen motores viento palas <<<"$niveles"
  audio_args=(--volume "$volumen" --motors "$motores" --wind "$viento")
  [[ -z ${palas:-} ]] || audio_args+=(--blades "$palas")
- lanzar audio/sonido.sh "${audio_args[@]}"
+ lanzar audio/sound.sh "${audio_args[@]}"
 fi
 
 # <&0 conserva la terminal, necesaria para reiniciar con r y Enter.

@@ -36,7 +36,7 @@ test('sin Gamepad API o bloqueada: lista vacía y read null', () => {
 
 test('list y read, ignorando huecos y desconectados', () => {
   const radio = load(() => [null, pad(1), pad(2, { connected: false })]);
-  assert.deepEqual(radio.list(), [{ index: 1, id: 'FrSky Taranis Joystick', axes: 4, buttons: 2 }]);
+  assert.deepEqual(radio.list(), [{ index: 1, id: 'FrSky Taranis Joystick', axes: 4, buttons: 2, standard: false }]);
   assert.deepEqual(radio.read(1), { axes: [0, -1, 1, 0.5], buttons: [0, 1] });
   assert.equal(radio.read(0), null);
   assert.equal(radio.read(2), null);

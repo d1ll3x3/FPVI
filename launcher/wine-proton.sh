@@ -2,7 +2,7 @@
 # Wine for the official Vodka launcher (VODKA_RUNNER=wine, WINE=this file): the same Proton,
 # libraries and graphics settings that larp-perf/play.sh uses, applied only to the Wine
 # process so the launcher window itself keeps the system libraries.
-# FPVI_PROTON: Proton folder (set by abrir-windows.sh).
+# FPVI_PROTON: Proton folder (set by open-windows.sh).
 set -euo pipefail
 proton=${FPVI_PROTON:?FPVI_PROTON is not set}
 export LD_LIBRARY_PATH="$proton/files/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

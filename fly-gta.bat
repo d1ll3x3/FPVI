@@ -65,13 +65,13 @@ if not defined PY (
   exit /b 1
 )
 
-set "AUDIO_EXE=audio\build-win\fpvi_sonido.exe"
-if not exist "%AUDIO_EXE%" if exist "audio\fpvi_sonido.exe" set "AUDIO_EXE=audio\fpvi_sonido.exe"
+set "AUDIO_EXE=audio\build-win\fpvi_sound.exe"
+if not exist "%AUDIO_EXE%" if exist "audio\fpvi_sound.exe" set "AUDIO_EXE=audio\fpvi_sound.exe"
 if exist "%AUDIO_EXE%" (
   for /f "usebackq delims=" %%A in (`%PY% -c "import json,sys; d=json.load(open(sys.argv[1],'r',encoding='utf-8')); print('1' if d.get('audio',{}).get('enabled',True) else '0')" "%PROFILE%" 2^>nul`) do (
     if "%%A"=="1" (
       if not exist "build" mkdir "build"
-      start "" /B "%AUDIO_EXE%" --shm-tune >>"build\sonido.log" 2>&1
+      start "" /B "%AUDIO_EXE%" --shm-tune >>"build\sound.log" 2>&1
     )
   )
 )

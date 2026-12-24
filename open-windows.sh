@@ -49,6 +49,17 @@ stage_mods() {
   fi
 }
 
+# The 3D models: those made on this computer (tools/pack_native_models.py --glow), or else those of the package.
+stage_models() {
+  local src=${FPVI_MODELS_DIR:-$root/build/models} dst=$1/models f
+  [[ -n ${FPVI_MODELS_DIR:-} || -n $(compgen -G "$src/*.ztyp") ]] || src=$root/plugins/vodka/models
+  [[ -n $(compgen -G "$src/*.ztyp") ]] || return 0
+  mkdir -p "$dst"
+  for f in "$src"/*.zdr "$src"/*.ztyp; do
+    cmp -s "$f" "$dst/${f##*/}" || install -m644 "$f" "$dst/"
+  done
+}
+
 enable_vk_osd() {
   local vk_osd_dir="$root/integrations/vulkan-osd/build"
   if [[ ${FPVI_NO_VK_OSD:-0} != 1 && -f "$vk_osd_dir/VkLayer_FPVI_osd.json" && -f "$vk_osd_dir/libVkLayer_FPVI_osd.so" ]]; then
@@ -202,6 +213,7 @@ if [[ $familia == vodka && $(basename "$exe") == vodka.exe && -x "$oficial/vodka
   [[ -n $juego ]] && export LARP_GAME_EXE="$juego"
   if (cd "$carpeta" && bash linux/setup.sh --check >/dev/null 2>&1); then
     stage_mods "$carpeta/mods"
+    stage_models "$carpeta/mods"
     enable_vk_osd
     echo "FPVI: launcher de Vodka abierto ($carpeta); pulsa Jugar en él."
     cd "$carpeta"
@@ -215,6 +227,7 @@ fi
 if [[ -n $play && -x $play ]]; then
   mods="$root/build/solo-mods-windows"
   stage_mods "$mods"
+  stage_models "$mods"
   # Remove staged copies in <exe_dir>/mods so only one host is loaded.
   rm -f "$carpeta/mods/fpvi_host.asi" "$carpeta/mods/fpvi_vodka.asi" "$carpeta/mods/fpvi_vodka.ini"
   export LARP_NO_MODS=0 LARP_SAFE_MODE=0 LARP_MODS_DIR="$mods" LARP_EXE="$exe"
@@ -242,9 +255,11 @@ export LARP_NO_MODS=0 LARP_SAFE_MODE=0
 
 if [[ -w "$carpeta" || -w "$carpeta/mods" ]]; then
   stage_mods "$carpeta/mods"
+  stage_models "$carpeta/mods"
 else
   mods="$root/build/solo-mods-windows"
   stage_mods "$mods"
+  stage_models "$mods"
   export LARP_MODS_DIR="$mods"
 fi
 enable_vk_osd

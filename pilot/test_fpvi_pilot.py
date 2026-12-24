@@ -28,6 +28,28 @@ PERFIL = {"pid": [[60, 45, 35, 25, 90], [61, 46, 36, 25, 90], [100, 45, 0, 20, 9
 RAPIDO = mock.patch.object(fp, "ASENTAMIENTO", 0.03)
 
 
+_runtime = None
+_RUNTIME_VARS = ("XDG_RUNTIME_DIR", "FPVI_RUNTIME_DIR")
+_real_runtime = {name: os.environ.get(name) for name in _RUNTIME_VARS}
+
+
+def setUpModule():
+    """Never the player's own runtime directory: a pilot under test would fly their live drone."""
+    global _runtime
+    _runtime = tempfile.TemporaryDirectory()  # mode 0700
+    os.environ.pop("FPVI_RUNTIME_DIR", None)
+    os.environ["XDG_RUNTIME_DIR"] = _runtime.name
+
+
+def tearDownModule():
+    for name, value in _real_runtime.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    _runtime.cleanup()
+
+
 class Servidor(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -984,7 +1006,7 @@ class NuevasOpciones(ConTerminal):
             with self.subTest(mal=mal), self.assertRaises(fp.Fallo):
                 fp.cuerpo_montaje({"craft": mal})
         with self.assertRaises(fp.Fallo):  # sin ids siguen los límites de siempre
-            fp.cuerpo_montaje({"craft": {"kv": 19000}})
+            fp.cuerpo_montaje({"craft": {"kv": 41000}})
 
     # --- Modos de vuelo
 
@@ -1276,7 +1298,7 @@ class ShmRcV3(ConServidor):
             p.respuesta({"world": False, "camera_flying": False})
             self.assertFalse(p.pasa(0.0))
 
-    def test_v4_arm_button_sends_command_7(self):
+    def test_v4_arm_button_sends_arm(self):
         import mmap, struct
         with tempfile.TemporaryDirectory() as tmp:
             shm_path = os.path.join(tmp, "fpvi.shm")
@@ -1299,7 +1321,10 @@ class ShmRcV3(ConServidor):
             def driver():
                 started.wait(2.0)
                 time.sleep(0.05)
-                os.write(self.w, fp.EVENTO.pack(0, 1, fp.BOTON, 6))
+                # Without the gate it flies from the start: the first press disarms and the second one arms.
+                for down, hold in ((1, 0.12), (0, 0.05), (1, 0)):
+                    os.write(self.w, fp.EVENTO.pack(0, down, fp.BOTON, 6))
+                    time.sleep(hold)
                 deadline = time.monotonic() + 1.0
                 while time.monotonic() < deadline:
                     with open(shm_path, "rb") as sf:
@@ -1309,7 +1334,7 @@ class ShmRcV3(ConServidor):
                             if gen >= 2 and gen % 2 == 0:
                                 rec = fp.SHM_RC_STRUCT.unpack_from(mm, fp.SHM_RC_INPUT_OFF)
                                 cmds.append(rec[7])
-                                if 7 in cmds:
+                                if fp.CMD_ARM in cmds:
                                     break
                         finally:
                             mm.close()
@@ -1323,7 +1348,7 @@ class ShmRcV3(ConServidor):
                 codigo, salida = self.ejecutar("--arm-button", "6")
             t.join(2)
             self.assertEqual(codigo, 0, salida)
-            self.assertIn(7, cmds)
+            self.assertIn(fp.CMD_ARM, cmds)
 
 
 class SinTerminal(unittest.TestCase):
@@ -1471,6 +1496,7 @@ class SubtrimAndAux(unittest.TestCase):
             def __init__(self):
                 self.writes = []
             def bridge_alive(self): return True
+            def menu_open(self): return False
             def world_connected(self): return True
             def camera_flying(self): return True
             def pose_seq(self): return 1
@@ -1528,11 +1554,162 @@ class SubtrimAndAux(unittest.TestCase):
             )
         self.assertTrue(ok)
         cmds = [c for _, _, c in shm.writes]
-        self.assertIn(fp.CMD_TOGGLE_ARM, cmds)
+        self.assertIn(fp.CMD_ARM, cmds)
         self.assertIn(fp.CMD_SET_SPAWN, cmds)
         self.assertIn(fp.CMD_CYCLE_PID, cmds)
         self.assertIn(fp.CMD_CYCLE_OSD, cmds)
         self.assertEqual(fm_calls, [2])
+
+
+class BotonesDelMando(unittest.TestCase):
+    """Arm, turtle and the rest from a gamepad, whose buttons spring back, and from a radio's switches."""
+
+    STD = "GameSir T4 Kaleid (STANDARD GAMEPAD Vendor: 3537 Product: 100e)"
+    XPAD = [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13C, 0x13D, 0x13E]
+
+    class Pad:
+        fd, codigos = None, [0, 1, 2, 3, 4, 5, 0x10, 0x11]
+
+        def __init__(self, guion=(), gas=0.0):
+            self.codigos_boton = list(BotonesDelMando.XPAD)
+            self.ejes = {i: -1.0 if i in (2, 5) else 0.0 for i in range(8)}
+            self.pulsados, self.guion, self.paso, self.gas = {}, list(guion), -1, gas
+
+        def leer(self):
+            self.paso += 1
+            if self.paso < len(self.guion):
+                self.guion[self.paso](self)
+
+        def canales(self, mapa):
+            return [0.0, 0.0, 0.0, self.gas]
+
+        def mantenido(self, boton, duracion=None):
+            return self.pulsados.pop(boton, None) is not None if boton is not None else False
+
+    class Shm:
+        def __init__(self, camara=lambda n: True, menu=lambda n: False):
+            self.escrito, self.camara, self.menu = [], camara, menu
+        def bridge_alive(self): return True
+        def menu_open(self): return self.menu(len(self.escrito))
+        def world_connected(self): return self.camara(len(self.escrito))
+        def camera_flying(self): return self.camara(len(self.escrito))
+        def pose_seq(self): return len(self.escrito)
+        def close(self): pass
+        def write(self, rc, armed, command=0, waiting_for_gas=False, active=True):
+            self.escrito.append((rc[3], armed, command, waiting_for_gas))
+
+    def volar(self, pad, aux, camara=lambda n: True, vivo=None, **k):
+        shm, n = self.Shm(camara, k.get("menu", lambda n: False)), iter(range(10 ** 6))
+        ctrl = fp.AuxController(fp.traducir_aux(fp.parsear_aux({"aux": {self.STD: aux}}, self.STD), self.STD, pad))
+        terminal = type("T", (), {"fd": None, "pedido": lambda s: False})()
+        with mock.patch.object(fp, "SHM_PERIODO_MS", 0), mock.patch.object(fp, "aviso"), mock.patch.object(fp, "CAM_OFF_DISARM_S", 0), \
+                mock.patch.object(fp, "ARM_TOGGLE_GRACE_S", 0):
+            fp._volar_shm(shm, pad, MAPA, fp.Reposo(0), lambda: next(n) >= len(pad.guion), terminal, k.get("reset"), k.get("right"),
+                          False, fp.Puerta(fp.Reposo(0)), aux_ctrl=ctrl if aux else None, view_button=k.get("view"), aux_vivo=vivo)
+        return shm.escrito
+
+    @staticmethod
+    def nada(pad): pass
+
+    @staticmethod
+    def pulsa(i):
+        return lambda pad: pad.pulsados.__setitem__(i, 1.0)
+
+    @staticmethod
+    def suelta(i):
+        return lambda pad: pad.pulsados.pop(i, None)
+
+    @staticmethod
+    def gas(v):
+        return lambda pad: setattr(pad, "gas", v)
+
+    def test_numeros_del_navegador(self):
+        pad = self.Pad()
+        def uno(i, **k):
+            return fp.traducir_aux({"arm": {"kind": "button", "index": i, **k}}, self.STD, pad).get("arm")
+        self.assertEqual([uno(i)["index"] for i in (0, 3, 5, 8, 9, 10, 11, 16)], [0, 3, 5, 6, 7, 9, 10, 8])
+        self.assertEqual([(uno(i)["axis"], uno(i)["invert"]) for i in (6, 7, 12, 13, 14, 15)],
+                         [(2, False), (5, False), (7, True), (7, False), (6, True), (6, False)])
+        # A radio keeps its own numbers.
+        self.assertEqual(fp.traducir_aux({"arm": {"kind": "button", "index": 9}}, "FrSky Taranis", pad)["arm"]["index"], 9)
+        self.assertEqual(fp.traducir_aux({"arm": {"kind": "button", "index": 9, "std": True}}, "045e-028e-Pad", pad)["arm"]["index"], 7)
+
+    def test_boton_arma_y_desarma(self):
+        for i, js in ((0, 0), (11, 10)):
+            p, s = self.pulsa(js), self.suelta(js)
+            out = self.volar(self.Pad([self.nada, self.nada, p, self.nada, s, self.nada, p, s]), {"arm": {"kind": "button", "index": i}})
+            self.assertEqual([a for _, a, _, _ in out], [False, False, True, True, True, True, False, False])
+            self.assertIn(fp.CMD_ARM, [c for _, _, c, _ in out])
+            self.assertNotIn(fp.CMD_TOGGLE_ARM, [c for _, _, c, _ in out])
+
+    def test_gatillo_como_boton(self):
+        def eje(v): return lambda pad: pad.ejes.__setitem__(2, v)
+        out = self.volar(self.Pad([self.nada, eje(1.0), eje(-1.0), self.nada, eje(1.0)]), {"arm": {"kind": "button", "index": 6}})
+        self.assertEqual([a for _, a, _, _ in out], [False, True, True, True, False])
+
+    def test_interruptor_sigue_su_posicion(self):
+        p, s = self.pulsa(1), self.suelta(1)
+        out = self.volar(self.Pad([self.nada, p, self.nada, s, self.nada, p]), {"arm": {"kind": "button", "index": 1, "hold": True}})
+        self.assertEqual([a for _, a, _, _ in out], [False, True, True, False, False, True])
+
+    def test_gas_cortado_hasta_bajarlo(self):
+        """The throttle of a gamepad rests half way: arming, turtle and respawn work, and nothing jumps."""
+        aux = {"arm": {"kind": "button", "index": 0}, "turtle": {"kind": "button", "index": 1}, "respawn": {"kind": "button", "index": 2}}
+        out = self.volar(self.Pad([self.nada, self.pulsa(0), self.nada, self.gas(0.0), self.gas(0.5), self.pulsa(1), self.nada,
+                                   self.gas(0.0), self.gas(0.6), self.pulsa(2), self.nada], gas=0.46), aux)
+        self.assertEqual([g for g, *_ in out], [0, 0, 0, 0, 0.5, 0, 0, 0, 0.6, 0, 0])
+        self.assertEqual([w for *_, w in out], [False, True, True, False, False, True, True, False, False, True, True])
+        self.assertTrue(all(a for _, a, _, _ in out[1:]))
+        self.assertEqual((out[5][2], out[9][2]), (fp.ENDEREZAR, fp.REINICIAR))
+
+    def test_turtle_desarmado(self):
+        out = self.volar(self.Pad([self.nada, self.pulsa(1)]), {"arm": {"kind": "button", "index": 0}, "turtle": {"kind": "button", "index": 1}})
+        self.assertEqual(out[-1][1:3], (False, fp.ENDEREZAR))
+
+    def test_fuera_de_la_camara(self):
+        p, s = self.pulsa(0), self.suelta(0)
+        guion = [self.nada, p, s, p, s] + [self.nada] * 5 + [p]
+        out = self.volar(self.Pad(guion), {"arm": {"kind": "button", "index": 0}}, camara=lambda n: 2 < n < 6 or n > 8)
+        armado = [a for _, a, _, _ in out]
+        self.assertEqual(armado[:5], [False, False, False, True, True])  # the first press had no camera
+        self.assertFalse(any(armado[7:10]))  # a new flight waits for the button again
+        self.assertTrue(armado[10])
+
+    def test_con_el_menu_abierto(self):
+        """The shoulder buttons change its page: they must not arm. A switch still does what it says."""
+        p, u = self.pulsa(4), self.suelta(4)
+        guion = [self.nada, p, u, p, self.nada, u, p, self.nada]
+        out = self.volar(self.Pad(guion), {"arm": {"kind": "button", "index": 4}}, menu=lambda n: n < 4)
+        self.assertEqual([a for _, a, _, _ in out], [False] * 6 + [True, True])  # one held from the menu does not count
+        out = self.volar(self.Pad([self.nada, self.pulsa(9), self.suelta(9), self.pulsa(9)]), {}, right=9, menu=lambda n: n < 3)
+        self.assertEqual([c for _, _, c, _ in out].count(fp.ENDEREZAR), 1)
+        out = self.volar(self.Pad([self.nada, p, self.nada, u]), {"arm": {"kind": "button", "index": 4, "hold": True}}, menu=lambda n: True)
+        self.assertEqual([a for _, a, _, _ in out], [False, True, True, False])
+
+    def test_los_botones_de_serie_ceden(self):
+        out = self.volar(self.Pad([self.nada, self.pulsa(3), self.nada]), {"arm": {"kind": "button", "index": 3}}, view=3)
+        self.assertNotIn(fp.CMD_VIEW, [c for _, _, c, _ in out])
+        self.assertTrue(out[-1][1])
+
+    def test_cambio_en_vuelo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = os.path.join(tmp, "launcher-aux.json")
+            vivo = fp.AuxVivo(ruta)
+            pad = self.Pad()
+            self.assertIsNone(vivo.nuevo(self.STD, pad))
+            def escribe(texto):
+                with open(ruta, "w") as f: f.write(texto)
+                vivo._cuando = 0
+            escribe(json.dumps({self.STD: {"turtle": {"kind": "button", "index": 11}}}))
+            self.assertEqual(vivo.nuevo("GameSir T4 Kaleid", pad), {"turtle": {"kind": "button", "index": 10}})
+            vivo._cuando = 0
+            self.assertIsNone(vivo.nuevo("GameSir T4 Kaleid", pad))  # only once
+            escribe("{broken, and longer")
+            self.assertIsNone(vivo.nuevo("GameSir T4 Kaleid", pad))
+
+    def test_sin_botones_todo_como_antes(self):
+        out = self.volar(self.Pad([self.nada, self.pulsa(9), self.nada]), {}, right=9)
+        self.assertIn(fp.ENDEREZAR, [c for _, _, c, _ in out])
 
 
 class XInputMappingTests(unittest.TestCase):
@@ -1632,6 +1809,169 @@ class XInputMappingTests(unittest.TestCase):
             m2 = fp.XInputMando(0, self._make_fake_dll(buttons=1 << src_bit))
             m2.leer()
             self.assertEqual(list(m2.pulsados.keys()), [dst_btn])
+
+
+class Desenchufar(unittest.TestCase):
+    """--hot-plug: the controller goes and comes back, or another one takes its place."""
+
+    class Pad:
+        fd, codigos, codigos_boton, botones = None, [0, 1, 2, 3], [], 12
+
+        def __init__(self, nombre, gas=0.0):
+            self.nombre, self.gas = nombre, gas
+            self.vivo, self.cerrado = True, False
+            self.ejes, self.pulsados = {0: 0.0, 1: 0.0, 2: -1.0, 3: 0.0}, {}
+
+        def leer(self):
+            if not self.vivo:
+                raise fp.MandoPerdido("fuera")
+
+        def canales(self, mapa):
+            return [0.1, 0.0, 0.0, self.gas]
+
+        def mantenido(self, boton, duracion=None):
+            return self.pulsados.pop(boton, None) is not None
+
+        def cerrar(self):
+            self.cerrado = True
+
+    class Shm(BotonesDelMando.Shm):
+        vivo = True
+
+        def bridge_alive(self):
+            return self.vivo
+
+    def setUp(self):
+        self.puestos = {}  # name: Pad, what is plugged in
+        self.avisos = []
+        for nombre, valor in (("SHM_PERIODO_MS", 1), ("BUSQUEDA", .01), ("ESPERA_MISMO", .3), ("GAS_MANTENIDO", .02),
+                              ("aviso", self.avisos.append)):
+            p = mock.patch.object(fp, nombre, valor)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def enchufar(self, nombre, gas=0.0):
+        self.puestos[nombre] = self.Pad(nombre, gas)
+        return self.puestos[nombre]
+
+    def quitar(self, nombre):
+        self.puestos.pop(nombre).vivo = False
+
+    def montar(self, grupo):
+        pad = self.puestos[grupo[0][1]]
+        if pad.nombre == "raro":
+            raise fp.Fallo("no sirve")
+        aux = {"aux": {pad.nombre: self.aux}} if self.aux else {}
+        return fp.Equipo(pad, MAPA, pad.nombre, aux, reinicio=5)
+
+    def volar(self, *guion, aux=None, plazo=5):
+        """guion: (condition over what has been written, action), one after the other."""
+        self.aux = aux
+        self.shm = shm = self.Shm()
+        listar = lambda: [(f"/dev/input/js{n}", p, [0, 1, 2, 3]) for n, p in enumerate(self.puestos)]
+        self.mando = mando = fp.MandoEnchufable(self.montar(listar()), listar, self.montar)
+        pasos, fin = list(guion), time.monotonic() + plazo
+
+        def parar():
+            self.assertLess(time.monotonic(), fin, (shm.escrito[-1:], len(pasos), self.avisos))
+            if pasos and shm.escrito and pasos[0][0](shm.escrito[-1]):
+                pasos.pop(0)[1]()
+            return not pasos
+        terminal = type("T", (), {"fd": None, "pedido": lambda s: False})()
+        ctrl = fp.AuxController(aux) if aux else None
+        self.puerta = fp.Puerta(fp.Reposo(0))
+        return fp._volar_shm(shm, mando, MAPA, fp.Reposo(0), parar, terminal, 5, None, False, self.puerta, aux_ctrl=ctrl)
+
+    ARMADO = staticmethod(lambda e: e[1])
+    SIN = staticmethod(lambda e: e[3] == fp.SIN_MANDO)
+    ESPERA_GAS = staticmethod(lambda e: not e[1] and e[3] is True)
+    nada = staticmethod(lambda: None)
+
+    def test_vuelve_el_mismo(self):
+        viejo = self.enchufar("radio")
+        self.assertTrue(self.volar((self.ARMADO, lambda: self.quitar("radio")),
+                                   (self.SIN, lambda: self.enchufar("radio", gas=.8)),
+                                   (self.ESPERA_GAS, lambda: setattr(self.puestos["radio"], "gas", 0.0)),
+                                   (self.ARMADO, self.nada)))
+        self.assertTrue(viejo.cerrado)
+        # While there is none: disarmed, throttle at rest. The drone is not put back at the start.
+        for gas, armado, orden, espera in self.shm.escrito:
+            if espera == fp.SIN_MANDO:
+                self.assertEqual((gas, armado, orden), (0.0, False, fp.NADA))
+        n = next(i for i, e in enumerate(self.shm.escrito) if e[3] == fp.SIN_MANDO)
+        self.assertNotIn(fp.REINICIAR, [e[2] for e in self.shm.escrito[n:]])
+        # With the throttle up nothing starts.
+        self.assertFalse(any(e[1] and e[0] > 0 for e in self.shm.escrito[n:]))
+
+    def test_otro_recien_enchufado_entra_sin_esperar(self):
+        self.enchufar("Pro Controller")
+        with mock.patch.object(fp, "ESPERA_MISMO", 60):
+            self.volar((self.ARMADO, lambda: self.quitar("Pro Controller")),
+                       (self.SIN, lambda: self.enchufar("GameSir")), (self.ARMADO, self.nada))
+        self.assertEqual((self.mando.principal, self.mando.prestado), ("GameSir", False))
+
+    def test_el_que_ya_estaba_espera_y_devuelve_el_sitio(self):
+        self.enchufar("radio")
+        self.enchufar("GameSir")
+        t = {}
+        self.volar((self.ARMADO, lambda: (self.quitar("radio"), t.update(a=time.monotonic()))),
+                   (self.ESPERA_GAS, lambda: t.update(b=time.monotonic())),
+                   (self.ARMADO, lambda: self.assertTrue(self.mando.prestado)),
+                   # Back while the other flies: it goes on, until disarmed.
+                   (self.ARMADO, lambda: self.enchufar("radio")),
+                   (self.ARMADO, lambda: setattr(self.puerta, "manual_disarm", True)),
+                   (self.SIN, self.nada),
+                   (lambda e: e[3] != fp.SIN_MANDO, self.nada), plazo=8)
+        self.assertGreater(t["b"] - t["a"], .29)
+        self.assertEqual((self.mando.mando.nombre, self.mando.prestado), ("radio", False))
+
+    def test_uno_que_no_sirve_no_estorba(self):
+        self.enchufar("radio")
+        self.volar((self.ARMADO, lambda: self.quitar("radio")),
+                   (self.SIN, lambda: self.enchufar("raro")),
+                   (self.SIN, lambda: self.enchufar("radio")), (self.ARMADO, self.nada))
+        self.assertEqual(self.mando.mando.nombre, "radio")
+
+    def test_vuelve_con_el_interruptor_de_armar_subido(self):
+        aux = {"arm": {"kind": "axis", "axis": 2, "min": -1.0, "max": 1.0, "invert": False}}
+        poner = lambda v: lambda: self.puestos["radio"].ejes.__setitem__(2, v)
+
+        def subida():
+            self.enchufar("radio").ejes[2] = 1.0
+        self.enchufar("radio")
+        self.volar((lambda e: True, poner(1.0)), (self.ARMADO, lambda: self.quitar("radio")), (self.SIN, subida),
+                   (lambda e: e[3] is False, self.nada), aux=aux)
+        n = len(self.shm.escrito) - 1
+        while self.shm.escrito[n][3] != fp.SIN_MANDO:
+            n -= 1
+        self.assertFalse(any(e[1] for e in self.shm.escrito[n:]))
+        # It arms once it has been down.
+        self.enchufar("radio")
+        self.volar((lambda e: True, poner(1.0)), (self.ARMADO, lambda: self.quitar("radio")), (self.SIN, subida),
+                   (lambda e: e[3] is False, poner(-1.0)), (lambda e: True, poner(1.0)), (self.ARMADO, self.nada), aux=aux)
+
+    def test_el_hilo_que_lo_abre_no_termina(self):
+        """On Windows what it was reading would be cancelled, and the controller would stay mute."""
+        hilos = []
+        self.enchufar("radio")
+        with mock.patch.object(self, "montar", side_effect=lambda g, m=self.montar: (hilos.append(threading.current_thread()), m(g))[1]):
+            self.volar((self.ARMADO, lambda: self.quitar("radio")), (self.SIN, lambda: self.enchufar("radio")),
+                       (self.ARMADO, lambda: self.quitar("radio")), (self.SIN, lambda: self.enchufar("radio")),
+                       (self.ARMADO, self.nada))
+        self.assertEqual(len(hilos), 3)  # the first is the start
+        self.assertIs(hilos[1], hilos[2])
+        self.assertTrue(hilos[1].is_alive())
+
+    def test_puente_caido_o_parada_mientras_falta(self):
+        self.enchufar("radio")
+        self.assertFalse(self.volar((self.ARMADO, lambda: self.quitar("radio")),
+                                    (self.SIN, lambda: setattr(self.shm, "vivo", False)), (lambda e: False, self.nada)))
+        self.enchufar("radio")
+        self.assertTrue(self.volar((self.ARMADO, lambda: self.quitar("radio")), (self.SIN, self.nada)))
+
+    def test_solo_con_gate_world(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            fp.main(["--profile", "x", "--hot-plug"])
 
 
 if __name__ == "__main__":

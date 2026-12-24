@@ -2,8 +2,18 @@
 const $=id=>document.getElementById(id);
 const names=['Roll','Pitch','Yaw',L('Throttle','Gas')];
 const tabs=es
-  ?['Emisora','PID','Rates','Dron 3D','OSD','Simulador','Inicio','GTA VI']
-  :['Radio','PID','Rates','3D Drone','OSD','Simulator','Dashboard','GTA VI'];
+  ?['Emisora','PID','Rates','Dron','OSD','Práctica','Inicio','En juego']
+  :['Radio','PID','Rates','Drone','OSD','Practice','Start','In game'];
+// Same order as tabs: what each page is for.
+const leads=es
+  ?['Conecta, calibra y asigna los canales de tu mando.','Cómo corrige el dron.','Cuánto gira con cada movimiento de los sticks.','Modelo, piezas, tacto, viento, daños y freestyle.','Lo que ves escrito sobre la imagen, y la cámara.','Vuela aquí con teclado o mando, y revisa vuelos grabados.','Comprueba lo que falta y a volar.','Piloto, enlace con el juego, rendimiento y sonido.']
+  :['Connect, calibrate and assign the channels of your controller.','How the drone corrects itself.','How far it turns for each stick movement.','Model, parts, feel, wind, damage and freestyle.','What is written over the picture, and the camera.','Fly here with keyboard or controller, and review recorded flights.','Check what is missing and fly.','Pilot, link with the game, performance and sound.'];
+// The menu, by what you are doing. A tab keeps its number: saved sessions and links use it.
+const tabGroups=[
+  [L('Fly','Volar'),[6,7,5]],
+  [L('Tune','Ajustar'),[3,1,2]],
+  [L('Set up','Configurar'),[0,4]]
+];
 const DEFAULT_AUDIO={enabled:true,volume:0.18,motors:0.42,wind:0.25};
 const STOCK_PID=[[60,45,35,25,90],[60,45,35,25,90],[100,45,0,20,90]];
 const DEFAULT_PID_PROFILES=[
@@ -19,12 +29,15 @@ const DEFAULT_RATE_PROFILES=[
 ];
 const DEFAULT_FEEL={propPower:100,propwash:0,drag:100,lift:100,idle:10,throttleCap:100,antiGravity:3.5,tpa:20,tpaBreak:1650,throttleMid:50,throttleExpo:0,angleLimit:55};
 const DEFAULT_WIND={speed:0,dir:0};
+const DEFAULT_VIDEO={lens:0,bodycam:0,analog:false,link:0,look:1};
+const cleanVideo=v=>{const at=(x,most)=>Math.max(0,Math.min(most,x|0));return{lens:at(v?.lens,3),bodycam:at(v?.bodycam,3),analog:!!v?.analog,link:at(v?.link,4),look:at(v?.look??1,3)}};
+const DEFAULT_GAMEPLAY={damage:0,freestyle:false,people:true,leds:true,simpleCraft:false};
 
 $('lang').value=es?'es':'en';
 $('lang').onchange=()=>{localStorage.setItem('fpvi-lang',$('lang').value);sessionStorage.setItem('tab',current);location.reload()};
-$('save').textContent=L('Export JSON ↓','Exportar JSON ↓');
-$('importBtn').textContent=L('Import JSON ↑','Importar JSON ↑');
-$('note').textContent=L('FPVI v1.0.0 · Profile 01 · Local autosave','FPVI v1.0.0 · Perfil 01 · Guardado automático local');
+$('save').textContent=L('Export','Exportar');
+$('importBtn').textContent=L('Import','Importar');
+$('note').textContent=L('Saved on this computer','Guardado en este equipo');
 
 const profile=JSON.parse(localStorage.getItem('fpvi-v1')||'null')||{
   version:'1.0.0',
@@ -100,6 +113,7 @@ if(!profile.perfDefault100V1){
 if(typeof profile.camSyncMode!=='number'||profile.camSyncMode<0||profile.camSyncMode>1)profile.camSyncMode=0;
 profile.feel={...DEFAULT_FEEL,...(profile.feel&&typeof profile.feel==='object'?profile.feel:{})};
 profile.wind={...DEFAULT_WIND,...(profile.wind&&typeof profile.wind==='object'?profile.wind:{})};
+profile.gameplay={...DEFAULT_GAMEPLAY,...(profile.gameplay&&typeof profile.gameplay==='object'?profile.gameplay:{})};profile.video=cleanVideo(profile.video);
 sanitizeRateState();
 profile.feel.throttleMid=profile.throttleMid;
 profile.feel.throttleExpo=profile.throttleExpo;
@@ -133,9 +147,11 @@ let current=0, device, key='', mapping, calibration, capture, start, signature='
 let livePushTimer=0, lastLiveSeq=0, livePolling=false;
 window.liveState=null;
 
+// The bridge checks again. A chosen part stretches each limit to its own value.
 function isValidLiveCraft(c){
-  return c.massG>=150&&c.massG<=1200&&c.cells>=2&&c.cells<=6&&c.capacityMah>=450&&c.capacityMah<=6000&&
-    c.kv>=1000&&c.kv<=3500&&c.diameterIn>=3&&c.diameterIn<=7&&c.pitchIn>=2&&c.pitchIn<=6&&c.blades>=2&&c.blades<=4;
+  const own=craftModel(c)?.craft||{};
+  return Object.entries(CRAFT_LIMITS).every(([k,[lo,hi]])=>
+    Number.isFinite(+c[k])&&c[k]>=Math.min(lo,own[k]??lo)&&c[k]<=Math.max(hi,own[k]??hi));
 }
 
 function buildLivePayload(){
@@ -156,6 +172,8 @@ function buildLivePayload(){
     manualDisarm:!!profile.manualDisarm,
     perfProfile:Math.max(0,Math.min(3,profile.perfProfile|0)),
     camSyncMode:Math.max(0,Math.min(1,profile.camSyncMode|0)),
+    video:cleanVideo(profile.video),
+    gameplay:{damage:Math.max(0,Math.min(2,profile.gameplay?.damage|0)),freestyle:!!profile.gameplay?.freestyle,people:profile.gameplay?.people!==false,leds:profile.gameplay?.leds!==false,simpleCraft:!!profile.gameplay?.simpleCraft},
     pid:profile.pid.map(r=>r.map(v=>Math.round(v))),
     rates:profile.rates.map(r=>r.map(v=>Math.round(v))),
     feel:{
@@ -166,7 +184,7 @@ function buildLivePayload(){
       idle:Math.max(2,Math.min(15,Math.round(+f.idle||10))),
       throttleCap:Math.max(50,Math.min(100,Math.round(+f.throttleCap||100))),
       antiGravity:Math.max(1,Math.min(10,Math.round((+f.antiGravity||3.5)*10)/10)),
-      tpa:Math.max(0,Math.min(65,Math.round(+f.tpa||20))),
+      tpa:Math.max(0,Math.min(65,Math.round(+(f.tpa??20)||0))),
       tpaBreak:Math.max(1200,Math.min(1900,Math.round(+f.tpaBreak||1650))),
       throttleMid:Math.max(10,Math.min(90,Math.round(+(profile.throttleMid??f.throttleMid??50)))),
       throttleExpo:Math.max(0,Math.min(100,Math.round(+(profile.throttleExpo??f.throttleExpo??0)))),
@@ -178,7 +196,7 @@ function buildLivePayload(){
     },
     camera:{
       tilt:+cam.tilt,fov:+cam.fov,hud:!!cam.hud,cross:!!cam.cross,
-      format:bf.format|0,font:bf.font|0,imperial:!!cam.imperial,crossStyle:bf.crossStyle|0
+      format:bf.format|0,font:bf.font|0,imperial:!!bf.imperial,crossStyle:bf.crossStyle|0
     },
     audio:{
       enabled:!!audio.enabled,volume:+audio.volume,motors:+audio.motors,wind:+audio.wind
@@ -187,8 +205,10 @@ function buildLivePayload(){
   if(isValidLiveCraft(c)){
     out.craft={
       massG:+c.massG,cells:c.cells|0,capacityMah:+c.capacityMah,
-      kv:+c.kv,diameterIn:+c.diameterIn,pitchIn:+c.pitchIn,blades:c.blades|0
+      kv:+c.kv,diameterIn:+c.diameterIn,pitchIn:+c.pitchIn,blades:c.blades|0,
+      modelId:c.modelId|0
     };
+    if(c.parts)out.craft.parts=Object.fromEntries(partIds.map(k=>[k,c.parts[k]|0]));
   }
   return out;
 }
@@ -216,6 +236,20 @@ window.sendSpawnAction=async function(action){
   }
 };
 
+// While the game flies another craft (F8), what belongs to the Hangar's stays here, unless it is changed:
+// sending it would take the player off the craft they chose.
+let sentCraft=null;
+function livePayload(){
+  const body=buildLivePayload(),own=JSON.stringify([body.craft,body.pid,body.rates,body.rateType,body.camera?.tilt,body.feel?.idle]);
+  const keep=!!window.liveState?.craftPick&&(sentCraft===null||sentCraft===own);
+  sentCraft=own;
+  if(keep){
+    for(const k of ['craft','pid','rates','rateType','emulate'])delete body[k];
+    if(body.camera){body.camera={...body.camera};delete body.camera.tilt}
+    if(body.feel){body.feel={...body.feel};for(const k of ['idle','throttleMid','throttleExpo'])delete body.feel[k]}
+  }
+  return body;
+}
 function scheduleLivePush(){
   clearTimeout(livePushTimer);
   livePushTimer=setTimeout(async()=>{
@@ -223,7 +257,7 @@ function scheduleLivePush(){
       const r=await fetch('/live',{
         method:'POST',
         headers:{'Content-Type':'application/json','X-FPVI-Client':'hangar'},
-        body:JSON.stringify(buildLivePayload()),
+        body:JSON.stringify(livePayload()),
         signal:AbortSignal.timeout(1200)
       });
       if(r.ok){
@@ -236,16 +270,11 @@ function scheduleLivePush(){
 window.syncLive=scheduleLivePush;
 
 function updateTelemetryBar(){
-  const d=profile.craft||factory;
-  const ab=$('activeDroneBadge');
-  if(ab)ab.textContent=d.cells+'S · '+d.massG+' g · '+d.kv+' KV';
-  const mb=$('activeModeBadge');
-  if(mb)mb.textContent=(modeNames[profile.flightMode||0]||'ACRO').toUpperCase();
   const svc=$('svcBadge');
   if(svc){
     const ok=!!serverState;
     svc.classList.toggle('on',ok);
-    svc.lastElementChild.textContent=ok?'400 Hz · LIVE':'400 Hz';
+    svc.lastElementChild.textContent=ok?L('Simulator on','Simulador activo'):L('Simulator off','Simulador parado');
   }
   const f8=$('menuOpenBadge');
   if(f8){
@@ -258,6 +287,12 @@ function updateTelemetryBar(){
 
 function applyRemoteLive(data){
   let changed=false;
+  if(data.craftPick){
+    // Another craft for this flight: the Hangar keeps its own, and takes the rest.
+    data={...data,pid:null,rates:null,craft:null,rateType:null,pidProfile:null,
+      camera:data.camera&&{...data.camera,tilt:profile.camera?.tilt??10},
+      feel:data.feel&&{...data.feel,idle:profile.feel?.idle??DEFAULT_FEEL.idle,throttleMid:profile.throttleMid,throttleExpo:profile.throttleExpo}};
+  }
   if(Array.isArray(data.pid)&&data.pid.length===3){
     profile.pid=data.pid.map(r=>r.slice(0,5));
     profile.pidProfiles[profile.pidProfile|0]=profile.pid.map(r=>r.slice());
@@ -269,6 +304,7 @@ function applyRemoteLive(data){
   }
   if(data.craft&&typeof data.craft==='object'){
     profile.craft={...profile.craft,...data.craft};changed=true;
+    if(!data.craft.modelId&&!data.craft.parts){delete profile.craft.modelId;delete profile.craft.parts}
   }
   if(data.camera&&typeof data.camera==='object'){
     profile.camera={...(profile.camera||{fov:110,tilt:10,hud:true,cross:true}),tilt:data.camera.tilt,fov:data.camera.fov,hud:data.camera.hud,cross:data.camera.cross};
@@ -296,6 +332,10 @@ function applyRemoteLive(data){
   if(data.wind&&typeof data.wind==='object'){
     profile.wind={...DEFAULT_WIND,...profile.wind,...data.wind};changed=true;
   }
+  if(data.video&&typeof data.video==='object'){profile.video=cleanVideo({...DEFAULT_VIDEO,...profile.video,...data.video});changed=true;}
+  if(data.gameplay&&typeof data.gameplay==='object'){
+    profile.gameplay={...DEFAULT_GAMEPLAY,...profile.gameplay,...data.gameplay};changed=true;
+  }
   if(typeof data.rateType==='number'&&data.rateType>=0&&data.rateType<=4){
     profile.rateType=data.rateType|0;changed=true;
   }
@@ -320,6 +360,7 @@ function applyRemoteLive(data){
     spec();
     if(current===1||current===2||current===3)show(current);
     else if(current===7)updateMissionLiveStatus();
+    else if(current===6&&window.refreshDashOptions)window.refreshDashOptions();
   }
 }
 
@@ -331,13 +372,13 @@ function updateMissionLiveStatus(){
     const armed=typeof d?.armed==='boolean'?d.armed:Boolean(serverState?.world&&!manual);
     const live=Boolean(serverState?.game);
     armEl.className='ifBadge '+(manual?'warn':armed?'on':live?'amber':'');
-    armEl.lastElementChild.textContent=manual?L('MANUAL DISARM','DESARMADO MANUAL'):armed?L('ARMED','ARMADO'):live?L('DISARMED','DESARMADO'):L('IDLE','EN ESPERA');
+    armEl.lastElementChild.textContent=manual?L('Manual disarm','Desarmado manual'):armed?L('Armed','Armado'):live?L('Disarmed','Desarmado'):L('Idle','En espera');
   }
   if(pauseEl){
     const menuOpen=Boolean(d?.menuOpen);
     const paused=Boolean(d?.menuPauseActive||(menuOpen&&Boolean(d?.pauseInMenu??profile.pauseInMenu)));
     pauseEl.className='ifBadge '+(paused?'amber':menuOpen?'warn':'on');
-    pauseEl.lastElementChild.textContent=paused?L('MENU PAUSED','PAUSADO EN MENÚ'):menuOpen?L('MENU OPEN (LIVE)','MENÚ ABIERTO (VIVO)'):L('SIM LIVE','SIM EN VIVO');
+    pauseEl.lastElementChild.textContent=paused?L('Paused in menu','Pausado en menú'):menuOpen?L('Menu open','Menú abierto'):L('Simulator live','Simulador en vivo');
   }
   if(spawnEl){
     const cs=d?.customSpawn;
@@ -345,9 +386,9 @@ function updateMissionLiveStatus(){
     spawnEl.className='ifBadge '+(isSet?'on':'');
     const pos=cs&&typeof cs==='object'?(cs.pos||cs.position):null;
     if(isSet&&Array.isArray(pos)&&pos.length>=3){
-      spawnEl.lastElementChild.textContent=L('SPAWN SET','SPAWN ACTIVO')+' ('+pos.map(v=>Math.round(v)).join(',')+')';
+      spawnEl.lastElementChild.textContent=L('Spawn set','Spawn activo')+' ('+pos.map(v=>Math.round(v)).join(',')+')';
     }else{
-      spawnEl.lastElementChild.textContent=isSet?L('CUSTOM SPAWN SET','SPAWN ACTIVO'):L('DEFAULT SPAWN','SPAWN POR DEFECTO');
+      spawnEl.lastElementChild.textContent=isSet?L('Own spawn','Spawn propio'):L('Default spawn','Spawn por defecto');
     }
   }
   const tp=$('togglePauseInMenu');
@@ -380,7 +421,7 @@ setInterval(pollLive,500);
 
 function persist(opts){
   localStorage.setItem('fpvi-v1',JSON.stringify(profile));
-  $('note').textContent=L("Saved locally · Live hot-sync",'Guardado localmente · Sync en vivo');
+  $('note').textContent=L('Saved and sent to the simulator','Guardado y enviado al simulador');
   updateTelemetryBar();
   if(!opts?.skipLive)scheduleLivePush();
 }
@@ -408,6 +449,7 @@ $('importFile').onchange=async e=>{
     if(typeof profile.camSyncMode!=='number'||profile.camSyncMode<0||profile.camSyncMode>1)profile.camSyncMode=0;
     profile.feel={...DEFAULT_FEEL,...(profile.feel&&typeof profile.feel==='object'?profile.feel:{})};
     profile.wind={...DEFAULT_WIND,...(profile.wind&&typeof profile.wind==='object'?profile.wind:{})};
+    profile.gameplay={...DEFAULT_GAMEPLAY,...(profile.gameplay&&typeof profile.gameplay==='object'?profile.gameplay:{})};profile.video=cleanVideo(profile.video);
     sanitizeRateState();
     profile.feel.throttleMid=profile.throttleMid;
     profile.feel.throttleExpo=profile.throttleExpo;
@@ -445,8 +487,8 @@ function hangar(){
 let serverState=null, lastMotion=0, lastStep=0, polling=false;
 function monitorPanel(){
   return L(
-    '<div class="monitor"><div><span class="tag">PILOT</span><strong id="linkPilot">Checking…</strong></div><div><span class="tag">GAME WORLD</span><strong id="linkWorld">—</strong></div><div><span class="tag">SURFACES</span><strong id="linkCount">—</strong></div><div><span class="tag">SPEED</span><strong id="linkSpeed">—</strong></div><div><span class="tag">RELATIVE ALTITUDE</span><strong id="linkAlt">—</strong></div><div><span class="tag">TILT</span><strong id="linkTilt">—</strong></div></div><p id="linkInfo" role="status">Checking local connection…</p><div id="motorStrip" hidden></div>',
-    '<div class="monitor"><div><span class="tag">PILOTO</span><strong id="linkPilot">Consultando…</strong></div><div><span class="tag">MAPA DE GTA VI</span><strong id="linkWorld">—</strong></div><div><span class="tag">SUPERFICIES</span><strong id="linkCount">—</strong></div><div><span class="tag">VELOCIDAD</span><strong id="linkSpeed">—</strong></div><div><span class="tag">ALTITUD RELATIVA</span><strong id="linkAlt">—</strong></div><div><span class="tag">INCLINACIÓN</span><strong id="linkTilt">—</strong></div></div><p id="linkInfo" role="status">Comprobando la conexión local…</p><div id="motorStrip" hidden></div>'
+    '<div class="monitor"><div><span class="tag">Pilot</span><strong id="linkPilot">Checking…</strong></div><div><span class="tag">Game world</span><strong id="linkWorld">—</strong></div><div><span class="tag">Surfaces</span><strong id="linkCount">—</strong></div><div><span class="tag">Speed</span><strong id="linkSpeed">—</strong></div><div><span class="tag">Relative altitude</span><strong id="linkAlt">—</strong></div><div><span class="tag">Tilt</span><strong id="linkTilt">—</strong></div></div><p id="linkInfo" role="status">Checking local connection…</p><div id="motorStrip" hidden></div>',
+    '<div class="monitor"><div><span class="tag">Piloto</span><strong id="linkPilot">Consultando…</strong></div><div><span class="tag">Mapa del juego</span><strong id="linkWorld">—</strong></div><div><span class="tag">Superficies</span><strong id="linkCount">—</strong></div><div><span class="tag">Velocidad</span><strong id="linkSpeed">—</strong></div><div><span class="tag">Altitud relativa</span><strong id="linkAlt">—</strong></div><div><span class="tag">Inclinación</span><strong id="linkTilt">—</strong></div></div><p id="linkInfo" role="status">Comprobando la conexión local…</p><div id="motorStrip" hidden></div>'
   );
 }
 
@@ -540,11 +582,11 @@ function game(){
       '</div>'+
       '<div class="missionCol" id="missionRight">'+
         '<div class="missionCard">'+
-          '<div class="line" style="margin-bottom:10px"><h3>'+L('Live Link Monitor','Monitor de enlace en vivo')+'</h3><span class="kicker">SHM v4</span></div>'+
+          '<div class="line" style="margin-bottom:10px"><h3>'+L('Live Link Monitor','Monitor de enlace en vivo')+'</h3></div>'+
           monitorPanel()+
         '</div>'+
         '<div class="missionCard">'+
-          '<div class="line" style="margin-bottom:6px"><h3>'+L('In-Flight Controls','Controles en vuelo')+'</h3><span class="kicker">'+L('LIVE SYNC','SYNC EN VIVO')+'</span></div>'+
+          '<div class="line" style="margin-bottom:6px"><h3>'+L('In-Flight Controls','Controles en vuelo')+'</h3></div>'+
           '<div class="inFlightBadges">'+
             '<span id="ifArmedBadge" class="ifBadge"><i class="dot"></i><span>—</span></span>'+
             '<span id="ifPauseBadge" class="ifBadge"><i class="dot"></i><span>—</span></span>'+
@@ -560,7 +602,7 @@ function game(){
             '<label class="ifToggle"><span>'+L('Manual Arm / Disarm','Armado / desarmado manual')+'</span><input type="checkbox" id="toggleManualDisarm"></label>'+
           '</div>'+
           '<div class="perfBox">'+
-            '<div class="perfHead"><span class="tag">'+L('IN-GAME PERFORMANCE PROFILE','PERFIL DE RENDIMIENTO EN JUEGO')+'</span><span class="perfSyncTag">'+L('CAM SYNC','SINC CÁM')+'</span></div>'+
+            '<div class="perfHead"><span class="tag">'+L('Performance in game','Rendimiento en el juego')+'</span><span class="perfSyncTag">'+L('Camera sync','Sincronía de cámara')+'</span></div>'+
             '<div class="seg perfSeg" id="perfProfileSeg">'+
               [['0',L('400 Hz Ultra','400 Hz Ultra')],['1',L('200 Hz Balanced','200 Hz Equilibrado')],['2',L('100 Hz Smooth','100 Hz Fluido')],['3',L('50 Hz Max FPS','50 Hz Máx FPS')]].map(([v,lbl])=>'<button type="button" data-val="'+v+'" aria-pressed="'+((profile.perfProfile|0)===+v)+'">'+lbl+'</button>').join('')+
             '</div>'+
@@ -574,7 +616,7 @@ function game(){
           '<small id="inFlightActionMsg" role="status"></small>'+
         '</div>'+
         '<div class="missionCard sound">'+
-          '<div class="line soundHead" style="margin-bottom:8px"><h3>'+L('Flight Audio','Sonido del vuelo')+'</h3><div class="soundHeadActions"><label class="soundToggle"><input type="checkbox" id="soundOn"><span>'+L('Enable','Activar')+'</span></label><button id="soundTest" type="button">'+L('🔊 Test Sound','🔊 Probar sonido')+'</button></div></div>'+
+          '<div class="line soundHead" style="margin-bottom:8px"><h3>'+L('Flight Audio','Sonido del vuelo')+'</h3><div class="soundHeadActions"><label class="soundToggle"><input type="checkbox" id="soundOn"><span>'+L('Enable','Activar')+'</span></label><button id="soundTest" type="button">'+L('Test Sound','Probar sonido')+'</button></div></div>'+
           [['volume',L('Volume','Volumen')],['motors',L('Motors','Motores')],['wind',L('Wind','Viento')]].map(([key,title])=>'<label class="control">'+title+'<input id="'+key+'" type="range" min="0" max="100"><output></output></label>').join('')+
           '<p style="margin:6px 0 0;font-size:12px">'+L('Changes apply live via hot-sync (defaults: 18% / 42% / 25%).','Los cambios se aplican en vivo (por defecto: 18 % / 42 % / 25 %).')+'</p>'+
         '</div>'+
@@ -673,8 +715,14 @@ function show(i){
   if(window.stopDashboardLoop)window.stopDashboardLoop();
   if(i!==0&&window.stopRadioTab)window.stopRadioTab();
   stop();current=i;spec();document.body.dataset.page=i;
-  $('heading').textContent=i===6?L("Ready to fly",'Prepara tu vuelo'):tabs[i];
-  [...$('nav').children].forEach((b)=>b.classList.toggle('active',i===+b.dataset.id));
+  $('heading').textContent=tabs[i];
+  $('lead').textContent=leads[i];
+  document.querySelectorAll('#nav [data-id]').forEach(b=>{
+    const here=i===+b.dataset.id;
+    b.classList.toggle('active',here);
+    if(here){b.setAttribute('aria-current','page');b.scrollIntoView({block:'nearest',inline:'nearest'})}
+    else b.removeAttribute('aria-current');
+  });
   if(i===6)return hangar();
   if(i===7)return game();
   if(i>=4){if(i===5&&!device&&Radio.list().length)receiver();window.flightTab(i);if(i===5){updateMonitor();pollMonitor()}return}
@@ -748,11 +796,15 @@ function frame(t){
   if(capture&&!invalid&&t>=start)capture.push([(t-start)/1000,...values]);
 }
 
-// Logical workflow navigation order:
-// Dashboard (6) · GTA VI Launch (7) · Receiver (0) · 3D Drone (3) · PID Tuning (1) · Rates (2) · OSD (4) · Simulator & Blackbox (5)
-[6,7,0,3,1,2,4,5].forEach(i=>{
-  const b=document.createElement('button');
-  b.dataset.id=i;b.innerHTML=icon(i)+tabs[i];b.onclick=()=>show(i);$('nav').append(b);
+tabGroups.forEach(([title,ids],n)=>{
+  const group=document.createElement('div');
+  group.className='navGroup';group.setAttribute('role','group');group.setAttribute('aria-labelledby','navGroup'+n);
+  group.innerHTML='<h2 id="navGroup'+n+'">'+title+'</h2>';
+  ids.forEach(i=>{
+    const b=document.createElement('button');
+    b.type='button';b.dataset.id=i;b.innerHTML=icon(i)+tabs[i];b.onclick=()=>show(i);group.append(b);
+  });
+  $('nav').append(group);
 });
 $('home').onclick=()=>show(6);
 $('status').onclick=()=>show(0);
@@ -760,11 +812,11 @@ $('status').onclick=()=>show(0);
 function refreshRadio(){
   if(document.hidden)return;
   const list=Radio.list();
-  $('status').textContent=list.length?L("Radio · ",'Emisora · ')+list.length:L("No radio",'Sin emisora');
+  $('status').textContent=list.length?L('Controller connected','Mando conectado'):L('No controller','Sin mando');
   $('status').classList.toggle('on',!!list.length);
   if(!current&&signature!==JSON.stringify(list))show(0);
 }
 refreshRadio();setInterval(refreshRadio,500);
 const previous=Number(sessionStorage.getItem('tab')??6);sessionStorage.removeItem('tab');
-window.addEventListener('DOMContentLoaded',()=>{updateTelemetryBar();pollLive();show(previous)});
+window.addEventListener('DOMContentLoaded',()=>{updateTelemetryBar();pollLive();show(previous);loadInventory().then(updateTelemetryBar,()=>{})});
 requestAnimationFrame(frame);

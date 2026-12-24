@@ -420,6 +420,36 @@ def carpetas(patron):
             yield rp
 
 
+def families_in(folder):
+    """Families whose program is in this folder, by name only. Cheap: for marking a list of folders."""
+    out = set()
+    try:
+        with os.scandir(folder) as entries:
+            for n, e in enumerate(entries):
+                if n >= 2000:
+                    break
+                low = e.name.lower()
+                if low == NOMBRE and not IS_WIN and e.is_file():
+                    out.add("PengVIn")
+                elif low.startswith(NOMBRE) and low.endswith("-target") and not IS_WIN:
+                    if _is_file(Path(e.path) / "release" / NOMBRE):
+                        out.add("PengVIn")
+                elif low.endswith(".exe") and not _is_ignored_exe(low):
+                    if low.startswith(("vodka", "tequila")):
+                        out.add("Vodka")
+                    elif low.startswith("larp"):
+                        out.add("LARP")
+                elif low == "bin" and e.is_dir():
+                    if en_carpeta(Path(e.path), "larp.exe"):
+                        out.add("LARP")
+    except OSError:
+        pass
+    # Vodka ships a copy of larp.exe.
+    if "Vodka" in out:
+        out.discard("LARP")
+    return [f for f in ("PengVIn", "Vodka", "LARP") if f in out]
+
+
 def candidatas_vodka():
     seen_dirs = set()
     reg_dirs = []

@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         self.raiz = Path(d.name).resolve()
         for nombre in ("pilot", "profiles", "build", "launcher"):
             (self.raiz / nombre).mkdir()
-        shutil.copy(REAL / "volar-gta.sh", self.raiz)
+        shutil.copy(REAL / "fly-gta.sh", self.raiz)
         shutil.copy(REAL / "profiles/GameSir-Mode2.json", self.raiz / "profiles")
         (self.raiz / "pilot/fpvi_pilot.py").write_text(PILOTO)
         self.modo("bien")
@@ -75,13 +75,13 @@ class Base(unittest.TestCase):
         (self.raiz / "modo").write_text(texto)
 
     def juego(self, orden):
-        ruta = self.raiz / "abrir-pengvin.sh"
+        ruta = self.raiz / "open-pengvin.sh"
         ruta.write_text(f"#!/usr/bin/env bash\necho x >> aperturas\n{orden}\n")
         ruta.chmod(0o755)
 
     def juego_falso_abierto(self):
         # El detector real también vería el juego de verdad; aquí solo cuenta el temporal.
-        return any(c.guion(p, "bash") == self.raiz / "abrir-pengvin.sh" for p in c.procesos())
+        return any(c.guion(p, "bash") == self.raiz / "open-pengvin.sh" for p in c.procesos())
 
     def orden(self, *args):
         salida = io.StringIO()
@@ -106,8 +106,8 @@ class Perfiles(Base):
     def test_de_serie(self):
         perfil, opciones, avisos = self.preparar()
         self.assertEqual((perfil, avisos), (SERIE, []))
-        self.assertEqual(opciones, ["--js", "/dev/input/js0", "--wait-low", "--gate-world",
-                                    "--right-button", "9", "--reset-button", "10"])
+        self.assertEqual(opciones, ["--js", "/dev/input/js0", "--wait-low", "--gate-world", "--hot-plug",
+                                    "--right-button", "9", "--reset-button", "10", "--view-button", "3"])
 
     def test_exportado_compatible(self):
         ident = c.GAMESIR + " (Vendor: 3537 Product: 1010)"
@@ -130,7 +130,7 @@ class Perfiles(Base):
     def test_otro_mando_sin_botones(self):
         self.mandos = [GAMESIR, RADIO]
         self.exportar(devices={"FrSky Taranis (Vendor: 1)": MAPA})
-        self.assertEqual(self.preparar()[1], ["--js", "/dev/input/js1", "--wait-low", "--gate-world"])
+        self.assertEqual(self.preparar()[1], ["--js", "/dev/input/js1", "--wait-low", "--gate-world", "--hot-plug"])
 
     def test_exportado_no_valido(self):
         ruta = self.raiz / "build/launcher-profile.json"
@@ -178,7 +178,42 @@ class Perfiles(Base):
         perfil, opciones, avisos = self.preparar()
         self.assertEqual(perfil["aux"], {ident: aux_map})
         self.assertEqual(avisos, [])
-        self.assertEqual(opciones, ["--js", "/dev/input/js1", "--wait-low", "--gate-world"])
+        self.assertEqual(opciones, ["--js", "/dev/input/js1", "--wait-low", "--gate-world", "--hot-plug"])
+
+    def test_aux_under_the_name_of_the_browser(self):
+        """Nothing calibrated: the usual axes, and still the buttons the player chose."""
+        self.mandos = [GAMESIR] if "GAMESIR" in globals() else [("/dev/input/js0", "GameSir T4 Kaleid", [0, 1, 2, 3, 4, 5, 16, 17])]
+        name = "GameSir T4 Kaleid (STANDARD GAMEPAD Vendor: 3537 Product: 100e)"
+        aux = {"arm": {"kind": "button", "index": 0, "std": True}}
+        self.exportar(devices={}, aux={"Other radio": {"arm": {"kind": "button", "index": 1}}, name: aux})
+        perfil, _, _ = self.preparar()
+        self.assertEqual(perfil["aux"], {name: aux})
+
+    def test_sticks_of_a_gamepad_that_is_not_calibrated(self):
+        """By what the kernel calls each axis: roll, pitch, yaw and throttle of Mode 2."""
+        for name, codes, axes in (("Pro Controller", [0, 1, 3, 4, 16, 17], [2, 3, 0, 1]),
+                                  ("Xbox Wireless Controller", [0, 1, 2, 3, 4, 5, 16, 17], [3, 4, 0, 1]),
+                                  ("8BitDo Pro 2", [0, 1, 2, 5, 16, 17], [2, 3, 0, 1])):
+            with self.subTest(name=name), mock.patch.object(c, "IS_WIN", False):
+                found = c._fallback_gamepad([("/dev/input/js0", name, codes)])
+                self.assertEqual([m["axis"] for m in found[3]], axes)
+        with mock.patch.object(c, "IS_WIN", True):  # there the numbers are our own
+            for path, codes, axes in (("xinput:0", [0, 1, 2, 3, 4, 5], [3, 4, 0, 1]), ("dinput:0", [0, 1, 2, 3], [2, 3, 0, 1]),
+                                      ("dinput:0", [0, 1, 2, 3, 4, 5], [2, 5, 0, 1]), ("dinput:0", [0, 1, 2, 3, 4], [3, 4, 0, 1])):
+                with self.subTest(path=path, codes=codes):
+                    self.assertEqual([m["axis"] for m in c._fallback_gamepad([(path, "Pro Controller", codes)])[3]], axes)
+
+    def test_the_pilot_says_what_there_is(self):
+        """After an unplugging: only the controllers it may take, and the buttons changed since it started."""
+        self.mandos = [GAMESIR, RADIO]
+        ident = "FrSky Taranis (Vendor: 0483 Product: 5710)"
+        old, new = ({ident: {"arm": {"kind": "button", "index": n}}} for n in (0, 4))
+        self.exportar(devices={ident: MAPA}, aux=old)
+        _, opciones, _ = c.preparar_perfil(conectados=[RADIO], aux=new)
+        self.assertEqual((opciones[1], self.activo()["aux"]), ("/dev/input/js1", new))
+        self.assertEqual(c.preparar_perfil(conectados=[GAMESIR])[1][1], "/dev/input/js0")
+        with self.assertRaises(c.Error):
+            c.preparar_perfil(conectados=[])
 
     def test_edgetx_fallback_for_non_gamepad_radio(self):
         shutil.copy(REAL / "profiles/EdgeTX-Mode2.json", self.raiz / "profiles")
@@ -187,7 +222,7 @@ class Perfiles(Base):
         perfil, opciones, avisos = self.preparar()
         self.assertIn("EdgeTX Radio", perfil["devices"])
         self.assertEqual([m["axis"] for m in perfil["devices"]["EdgeTX Radio"]], [0, 1, 3, 2])
-        self.assertEqual(opciones, ["--js", "/dev/input/js3", "--wait-low", "--gate-world"])
+        self.assertEqual(opciones, ["--js", "/dev/input/js3", "--wait-low", "--gate-world", "--hot-plug"])
         self.assertTrue(any("EdgeTX" in a for a in avisos))
 
 
@@ -292,7 +327,7 @@ class Ordenes(Base):
 
     def test_launch_sin_duplicados(self):
         def juegos():
-            return [p for p in c.procesos() if c.guion(p, "bash") == self.raiz / "abrir-pengvin.sh"]
+            return [p for p in c.procesos() if c.guion(p, "bash") == self.raiz / "open-pengvin.sh"]
         self.orden("launch")
         viejo, juego = c.pilotos(), juegos()
         codigo, salida = self.orden("launch")
@@ -326,7 +361,7 @@ class Ordenes(Base):
         self.assertEqual((self.raiz / "aperturas").read_text(), "x\n")
 
     def juego_windows(self, orden):
-        ruta = self.raiz / "abrir-windows.sh"
+        ruta = self.raiz / "open-windows.sh"
         ruta.write_text(f"#!/usr/bin/env bash\necho x >> aperturas\n{orden}\n")
         ruta.chmod(0o755)
 
@@ -401,7 +436,7 @@ class Ordenes(Base):
         self.juego("env > entorno; sleep 30")
         for ident in (None, "", "auto"):
             self.exportar(buildId=ident)
-            self.assertEqual(c.elegir_juego(), (self.raiz / "abrir-pengvin.sh", {}))
+            self.assertEqual(c.elegir_juego(), (self.raiz / "open-pengvin.sh", {}))
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("PENGVIN")}
         with mock.patch.dict(os.environ, limpio, clear=True):
             self.assertEqual(self.orden("launch")[0], 0)
@@ -415,7 +450,7 @@ class Ordenes(Base):
 
 
 class Volar(Base):
-    """volar-gta.sh cuando el puente lo ha arrancado él."""
+    """fly-gta.sh cuando el puente lo ha arrancado él."""
 
     def probar(self, a_quien):
         falsos = self.raiz / "bin"
@@ -426,7 +461,7 @@ class Volar(Base):
         puente.write_text("#!/usr/bin/env bash\necho $$ > puente.pid\nexec sleep 30\n")
         for f in (falsos / "curl", puente):
             f.chmod(0o755)
-        p = subprocess.Popen([str(self.raiz / "volar-gta.sh"), "profiles/GameSir-Mode2.json"],
+        p = subprocess.Popen([str(self.raiz / "fly-gta.sh"), "profiles/GameSir-Mode2.json"],
                              cwd=self.raiz, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True,
                              env={**os.environ, "PATH": f"{falsos}:{os.environ['PATH']}"})
@@ -539,6 +574,40 @@ class WindowsLauncherTests(Base):
         flags = popen_calls[0][1]["creationflags"]
         self.assertEqual(flags, no_window | new_group)
         self.assertFalse(flags & detached)
+
+
+class Models(unittest.TestCase):
+    def test_models_go_next_to_the_plugin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, target = Path(tmp) / "root", Path(tmp) / "mods"
+            (root / "build/models").mkdir(parents=True)
+            target.mkdir()
+            with mock.patch.object(c, "RAIZ", root), mock.patch.dict(os.environ, {"FPVI_MODELS_DIR": ""}):
+                c._stage_models(target)
+                self.assertFalse((target / "models").exists())  # without a pack the game's own drone flies
+                for name, data in (("fpvi.ztyp", b"types"), ("a.zdr", b"one"), ("note.txt", b"no")):
+                    (root / "build/models" / name).write_bytes(data)
+                c._stage_models(target)
+                (root / "build/models/a.zdr").write_bytes(b"two")
+                (target / "models/load.mark").write_bytes(b"")  # the plugin's own
+                c._stage_models(target)
+            self.assertEqual({p.name: p.read_bytes() for p in (target / "models").iterdir()}, {"fpvi.ztyp": b"types", "a.zdr": b"two", "load.mark": b""})
+
+    def test_a_package_brings_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, target = Path(tmp) / "root", Path(tmp) / "mods"
+            (root / "plugins/vodka/models").mkdir(parents=True)
+            target.mkdir()
+            for name in ("fpvi.ztyp", "a.zdr"):
+                (root / "plugins/vodka/models" / name).write_bytes(b"package")
+            with mock.patch.object(c, "RAIZ", root), mock.patch.dict(os.environ, {"FPVI_MODELS_DIR": ""}):
+                c._stage_models(target)
+                self.assertEqual((target / "models/a.zdr").read_bytes(), b"package")
+                (root / "build/models").mkdir(parents=True)
+                for name in ("fpvi.ztyp", "a.zdr"):
+                    (root / "build/models" / name).write_bytes(b"made here")
+                c._stage_models(target)
+                self.assertEqual((target / "models/a.zdr").read_bytes(), b"made here")
 
 
 if __name__ == "__main__":

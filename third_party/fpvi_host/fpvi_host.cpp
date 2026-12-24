@@ -381,6 +381,9 @@ std::vector<KeyCb> g_keys_cb;
 std::uint32_t g_next_handle = 1;
 
 vise_plugin_shutdown_fn g_shutdown = nullptr;
+// While *g_wants_script is not 0 the plugin must see every script, not only the one that ticks it.
+int* g_wants_script = nullptr;
+void(__cdecl* g_on_script)() = nullptr;
 const vise_host_api_v1* g_api = nullptr;
 std::atomic<bool> g_dead{false};
 
@@ -418,10 +421,35 @@ void run_ticks()
     --t_in_tick;
 }
 
+bool script_wanted()
+{
+    return g_ready.load(std::memory_order_acquire) && g_wants_script && g_on_script &&
+           std::atomic_ref(*g_wants_script).load(std::memory_order_acquire) != 0;
+}
+
+// Called with g_busy taken, so never during a tick.
+void show_script()
+{
+    if (!script_wanted()) return;
+    ++t_in_tick;
+    try {
+        g_on_script();
+    } catch (...) {
+        --t_in_tick;
+        return stop_for_good("excepcion en un script observado");
+    }
+    --t_in_tick;
+}
+
 void ride(int which, Context* ctx)
 {
     reinterpret_cast<Handler>(g_originals[which].load(std::memory_order_relaxed))(ctx);
     if (g_dead.load(std::memory_order_acquire)) return;
+    if (script_wanted() && !g_busy.exchange(true, std::memory_order_acquire)) {
+        show_script();
+        g_busy.store(false, std::memory_order_release);
+        if (g_dead.load(std::memory_order_acquire)) return;
+    }
     const std::uint64_t tsc = __rdtsc();
     bool new_game_frame = false;
     std::uint64_t game_ms = 0;
@@ -676,6 +704,18 @@ vise_status_t VISE_CALL h_query_capability(void*, vise_str_view_t name, std::int
     const std::string n(name.data ? name.data : "", name.len);
     const bool overlay = (n == "overlay" || n == "overlay_draw") && osd_window_enabled();
     *out = (n == "natives" || n == "keyboard" || n == "async_shapetest" || overlay) ? 1 : 0;
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL h_target_image(void*, vise_target_image_info_v1* out)
+{
+    if (!out || out->size < sizeof *out) return VISE_ERR_INVALID_ARG;
+    if (g_base == 0) return VISE_ERR_UNAVAILABLE;
+    static constexpr char kBuild[] = "1.0.2.1";
+    out->coff_timestamp = g_pe.stamp;
+    out->base_address = g_base;
+    out->image_size = g_size;
+    out->build = {kBuild, sizeof kBuild - 1};
     return VISE_OK;
 }
 
@@ -1336,6 +1376,9 @@ DWORD WINAPI worker(void*)
 {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     calibrate_tsc();
+    // The plugin has to be there when the title makes its swap chain, long before its scripts run.
+    if (const HMODULE early = load_plugin())
+        if (const auto watch = reinterpret_cast<void(__cdecl*)()>(reinterpret_cast<void*>(GetProcAddress(early, "fpvi_plugin_watch_pictures")))) watch();
     host_log("anfitrion: esperando la imagen del juego");
     while (!find_title()) {
         Sleep(500);
@@ -1392,6 +1435,7 @@ DWORD WINAPI worker(void*)
     g_host.query_capability = h_query_capability;
     g_host.invoke_native = h_invoke_native;
     g_host.is_menu_open = h_is_menu_open;
+    g_host.target_image = h_target_image;
     g_host.register_key = h_register_key;
     g_host.unregister_key = h_unregister_key;
     g_host.register_hud = h_register_hud;
@@ -1403,6 +1447,8 @@ DWORD WINAPI worker(void*)
     const auto init = reinterpret_cast<vise_plugin_entry_fn>(reinterpret_cast<void*>(GetProcAddress(plugin, "vise_plugin_init")));
     g_shutdown = reinterpret_cast<vise_plugin_shutdown_fn>(reinterpret_cast<void*>(GetProcAddress(plugin, "vise_plugin_shutdown")));
     if (!init) { host_log("anfitrion: fpvi_vodka.asi no exporta vise_plugin_init"); return 0; }
+    g_wants_script = reinterpret_cast<int*>(reinterpret_cast<void*>(GetProcAddress(plugin, "fpvi_wants_script")));
+    g_on_script = reinterpret_cast<void(__cdecl*)()>(reinterpret_cast<void*>(GetProcAddress(plugin, "fpvi_plugin_on_script")));
     vise_plugin_info_v1 info{};
     info.size = sizeof info;
     info.abi_major = VISE_ABI_MAJOR;

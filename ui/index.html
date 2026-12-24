@@ -1,26 +1,31 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="/ui/icon.svg"><link rel="icon" sizes="48x48" href="/favicon.ico"><link rel="apple-touch-icon" href="/ui/icon-192.png"><link rel="manifest" href="/ui/manifest.webmanifest"><meta name="theme-color" content="#0B0B14"><title>FPVI · Hangar Studio</title>
-<link rel="stylesheet" href="/ui/style.css"><link rel="stylesheet" href="/ui/garage.css"><link rel="stylesheet" href="/ui/hud.css"><link rel="stylesheet" href="/ui/dashboard.css"><link rel="stylesheet" href="/ui/radio_tab.css">
-<header>
-  <button id="home" aria-label="FPVI"><img src="/ui/fpvi.svg" alt="FPVI"></button>
-  <span class="brand">FLIGHT SYSTEMS</span>
-  <div class="teleBar" aria-label="Live telemetry">
-    <span id="svcBadge" class="tBadge"><i class="dot"></i><span>400 Hz</span></span>
-    <button id="status" class="tBadge"></button>
-    <span id="activeDroneBadge" class="tBadge mono">4S · 315 g</span>
-    <span id="activeModeBadge" class="tBadge mono">ACRO</span>
-    <span id="menuOpenBadge" class="tBadge" hidden>F8</span>
+<link rel="icon" type="image/svg+xml" href="/ui/icon.svg"><link rel="icon" sizes="48x48" href="/favicon.ico"><link rel="apple-touch-icon" href="/ui/icon-192.png"><link rel="manifest" href="/ui/manifest.webmanifest"><meta name="theme-color" content="#111214"><title>FPVI</title>
+<link rel="stylesheet" href="/ui/style.css"><link rel="stylesheet" href="/ui/garage.css"><link rel="stylesheet" href="/ui/hud.css"><link rel="stylesheet" href="/ui/dashboard.css"><link rel="stylesheet" href="/ui/radio_tab.css"><link rel="stylesheet" href="/ui/gameplay.css">
+<div class="side">
+  <button id="home" type="button" aria-label="FPVI"><img src="/ui/fpvi.svg" alt="FPVI"></button>
+  <nav id="nav" aria-label="FPVI"></nav>
+  <div class="sideFoot">
+    <div class="sideProfile" id="sideProfile" role="group">
+      <button id="importBtn" type="button"></button>
+      <button id="save" type="button"></button>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <select id="lang" aria-label="Language / Idioma"><option value="en">English</option><option value="es">Español</option></select>
+    <small id="note" role="status"></small>
+    <div id="updateBox" hidden><button id="updateBtn" type="button"></button><small id="updateNote" role="status"></small></div>
   </div>
-  <div class="headerActions">
-    <button id="importBtn" type="button" class="ghostBtn" title="Import JSON"></button>
-    <input id="importFile" type="file" accept=".json,application/json" hidden>
-    <button id="save" type="button"></button>
-    <select id="lang" aria-label="Language / Idioma"><option value="en">EN</option><option value="es">ES</option></select>
-  </div>
-</header>
-<div id="hero"><div><img src="/ui/fpvi.svg" alt="FPVI"><strong>FREESTYLE <i>×</i> ACRO</strong></div></div>
-<nav id="nav"></nav>
-<main><article><div class="line"><h2 id="heading"></h2><small id="build"></small></div><section id="panel"></section></article></main>
-<footer><span id="note"></span><span id="modeTag"></span></footer>
-<script src="/radio/radio.js"></script><script src="/ui/drone3d.js"></script><script src="/ui/hangar.js"></script><script src="/ui/studio.js"></script><script src="/ui/radio_tab.js"></script><script src="/ui/dashboard.js"></script><script src="/ui/menu.js"></script><script src="/ui/flight.js"></script></html>
+</div>
+<div class="page">
+  <header>
+    <div class="pageTitle"><h1 id="heading"></h1><p id="lead"></p></div>
+    <div class="teleBar">
+      <span id="menuOpenBadge" class="tBadge" hidden>F8</span>
+      <span id="svcBadge" class="tBadge"><i class="dot"></i><span></span></span>
+      <button id="status" type="button" class="tBadge"></button>
+      <span class="tBadge craft"><span id="build"></span><span id="modeTag"></span></span>
+    </div>
+  </header>
+  <main><article><section id="panel"></section></article></main>
+</div>
+<script src="/radio/radio.js"></script><script src="/ui/drone3d.js"></script><script src="/ui/hangar.js"></script><script src="/ui/studio.js"></script><script src="/ui/radio_tab.js"></script><script src="/ui/dashboard.js"></script><script src="/ui/gameplay.js"></script><script src="/ui/betaflight_import.js"></script><script src="/ui/blackbox.js"></script><script src="/ui/menu.js"></script><script src="/ui/flight.js"></script><script src="/ui/update.js"></script></html>
