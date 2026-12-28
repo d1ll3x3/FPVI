@@ -146,12 +146,12 @@ Todo se configura en un solo sitio, en español y en inglés. Los cambios de PID
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-drone.jpg" width="100%" alt="Tu dron">
+<img src="docs/screenshots/hangar-drone-3d.jpg" width="100%" alt="Tu dron">
 <br><strong>Tu dron</strong><br>
 123 drones y sus piezas, con vista 3D en directo.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-tracks.jpg" width="100%" alt="Circuitos">
+<img src="docs/screenshots/hangar-tracks-3d.jpg" width="100%" alt="Circuitos">
 <br><strong>Circuitos</strong><br>
 El mismo editor en tu escritorio, con tus circuitos y sus récords.
 </td>

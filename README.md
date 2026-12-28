@@ -146,12 +146,12 @@ Everything is set up in one place, in English and Spanish. Changes to PIDs, rate
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-drone.jpg" width="100%" alt="Your drone">
+<img src="docs/screenshots/hangar-drone-3d.jpg" width="100%" alt="Your drone">
 <br><strong>Your drone</strong><br>
 123 drones and their parts, with a live 3D view.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-tracks.jpg" width="100%" alt="Tracks">
+<img src="docs/screenshots/hangar-tracks-3d.jpg" width="100%" alt="Tracks">
 <br><strong>Tracks</strong><br>
 The same editor on your desktop, with your tracks and their records.
 </td>
