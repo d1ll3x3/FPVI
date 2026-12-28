@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/banner-v2.png" width="100%" alt="FPVI">
+  <img src="docs/brand/banner-v5.jpg" width="100%" alt="FPVI">
 </p>
 
 <p align="center">
@@ -8,105 +8,111 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v2.0.0"><img alt="release v2.0.0" src="https://img.shields.io/badge/release-v2.0.0-FF7A1A?style=for-the-badge&amp;labelColor=14100D"></a>
-  <a href="https://youtu.be/H74Q8VbQqcU"><img alt="trailer" src="https://img.shields.io/badge/%E2%96%B6-trailer-E85D04?style=for-the-badge&amp;labelColor=14100D"></a>
-  <a href="https://www.reddit.com/r/FPVI/"><img alt="Reddit r/FPVI" src="https://img.shields.io/badge/reddit-r%2FFPVI-FF9B5E?style=for-the-badge&amp;labelColor=14100D"></a>
-  <img alt="runs on Windows, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux-B8450B?style=for-the-badge&amp;labelColor=14100D">
-  <a href="LICENSE"><img alt="license Freeware" src="https://img.shields.io/badge/license-Freeware-5C4A3D?style=for-the-badge&amp;labelColor=14100D"></a>
+  <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v3.0.0"><img alt="release v3.0.0" src="https://img.shields.io/badge/release-v3.0.0-FF2D46?style=for-the-badge&amp;labelColor=16080C"></a>
+  <a href="docs/tutorial.md"><img alt="tutorial" src="https://img.shields.io/badge/%F0%9F%93%96-tutorial-D9142F?style=for-the-badge&amp;labelColor=16080C"></a>
+  <a href="https://www.reddit.com/r/FPVI/"><img alt="Reddit r/FPVI" src="https://img.shields.io/badge/reddit-r%2FFPVI-FF6A66?style=for-the-badge&amp;labelColor=16080C"></a>
+  <img alt="runs on Windows, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux-A30E2A?style=for-the-badge&amp;labelColor=16080C">
+  <a href="LICENSE"><img alt="license Freeware" src="https://img.shields.io/badge/license-Freeware-5A1424?style=for-the-badge&amp;labelColor=16080C"></a>
 </p>
 
 <p align="center">
-  <a href="README.es.md"><strong>Español</strong></a> · <a href="#download">Download</a> · <a href="#first-flight">First flight</a> · <a href="#controls">Controls</a> · <a href="#hangar">Hangar</a> · <a href="#help">Help</a> · <a href="https://github.com/d1ll3x3/FPVI/issues/new/choose">Report a bug</a>
+  <a href="README.es.md"><strong>Español</strong></a> · <a href="#download">Download</a> · <a href="docs/tutorial.md"><strong>Tutorial</strong></a> · <a href="#first-flight">First flight</a> · <a href="#controls">Controls</a> · <a href="#hangar">Hangar</a> · <a href="#help">Help</a> · <a href="https://github.com/d1ll3x3/FPVI/issues/new/choose">Report a bug</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/flight.webp" width="100%" alt="FPVI 2.0 in flight: the 3D drone at night, trick score, fisheye lens and freestyle">
+  <img src="docs/screenshots/flight-v3.webp" width="100%" alt="FPVI 3.0: races with neon gates, six drones by day and by night, the garage, the track editor and a power loop through a courtyard">
 </p>
 
-## New in 2.0
+## New in 3.0
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/drone-3d.jpg" width="100%" alt="Your drone in 3D">
-<br><strong>Your drone in 3D</strong><br>
-See it from outside with a camera that follows it or one fixed to it, by day and by night. 18 sizes, from a 65 mm whoop to a 13 inch lifter.
+<img src="docs/screenshots/race-neon.jpg" width="100%" alt="Races">
+<br><strong>Races</strong><br>
+Start plates, five red lights, gates, laps and records, with the ghost of your best lap to beat. Five tracks are included, one of them all neon.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/leds.jpg" width="100%" alt="LEDs that light the world">
-<br><strong>LEDs that light the world</strong><br>
-They shine by themselves and cast real light on the ground and on the walls you fly past.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/screenshots/fisheye.jpg" width="100%" alt="Camera filters">
-<br><strong>Camera filters</strong><br>
-Wide or fisheye lens and film grain, with the propellers in view. Change them in flight.
-</td>
-<td width="50%" valign="top">
-<img src="docs/screenshots/analog.jpg" width="100%" alt="Analog video">
-<br><strong>Analog video</strong><br>
-The picture of analog goggles, which breaks up with distance and behind buildings.
+<img src="docs/screenshots/editor.jpg" width="100%" alt="Track editor inside the game">
+<br><strong>Track editor inside the game</strong><br>
+Fly to a place you like and build there: 39 pieces, a free camera, arrows to move, turn and resize, and a test flight with one key.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/tricks.jpg" width="100%" alt="Trick score">
-<br><strong>Trick score</strong><br>
-22 freestyle tricks are recognised by name. Chain them into combos and bank the points.
+<img src="docs/tutorial/f8-garage-en.jpg" width="100%" alt="A garage with 3D models">
+<br><strong>A garage with 3D models</strong><br>
+123 drones, from a whoop that fits in your hand to a 13 inch lifter. Change the battery, ESC, motors and props, and see them turn before you fly.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-start.png" width="100%" alt="New Hangar">
-<br><strong>New Hangar</strong><br>
-One page tells you what is missing and starts the game. It also looks for updates and installs them.
+<img src="docs/screenshots/trails.jpg" width="100%" alt="Light trails">
+<br><strong>Light trails</strong><br>
+Two ribbons of light follow the rear LEDs, by day and by night, in the colour you choose.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/freestyle.jpg" width="100%" alt="Freestyle">
+<br><strong>Freestyle</strong><br>
+22 tricks recognised by name, combos up to five times and a new look for the score and the damage.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/kamikaze.jpg" width="100%" alt="A kamikaze with more bang">
+<br><strong>A kamikaze with more bang</strong><br>
+The 7 inch kamikaze goes off against what it hits. Parked cars are solid now too.
 </td>
 </tr>
 </table>
 
 **Also new**
 
-- **Unplug and go on.** The controller or radio can be unplugged, swapped or run out of battery in flight, and plugged in again.
-- **Contact that feels right.** New collisions with friction, rebound and moving surfaces. People react when you hit them. Damage is optional.
-- **A new F8 menu**, sorted by subject, which also works with a gamepad: **L3 + R3** opens it.
-- **Bring your own quad.** Paste a Betaflight `diff all`, and look at your flights in the blackbox viewer.
-- **Take off from the ground** in front of you, and a 7 inch kamikaze drone that ends with a bang.
+- **New look.** Everything in red: the Hangar, in four clear sections, and the F8 menu, which now also works with the mouse.
+- **Drones made of their parts.** Every size has its own body, and the propellers turn as their motors do.
+- **Marks that show the way.** Green on the side to enter, red on the wrong one, and a glowing drone that flies the gate.
+- **Tracks with a place on the map.** Choose one and FPVI takes you there.
+- **Every switch of your radio** can be assigned, two-position ones too.
+- **A full tutorial**, with every key and picture by picture.
 
 ## Download
 
 | System | File | Open |
 | :--- | :--- | :--- |
-| **Windows** x64 | [FPVI-v2.0.0-windows-x64.zip](https://github.com/d1ll3x3/FPVI/releases/download/v2.0.0/FPVI-v2.0.0-windows-x64.zip) | `fpvi.exe` |
-| **Linux** x64 | [FPVI-v2.0.0-linux-x64.tar.gz](https://github.com/d1ll3x3/FPVI/releases/download/v2.0.0/FPVI-v2.0.0-linux-x64.tar.gz) | `./open-hangar.sh` |
-| **Both** | [FPVI-v2.0.0-universal-x64.zip](https://github.com/d1ll3x3/FPVI/releases/download/v2.0.0/FPVI-v2.0.0-universal-x64.zip) | `fpvi.exe` · `./open-hangar.sh` |
+| **Windows** x64 | [FPVI-v3.0.0-windows-x64.zip](https://github.com/d1ll3x3/FPVI/releases/download/v3.0.0/FPVI-v3.0.0-windows-x64.zip) | `fpvi.exe` |
+| **Linux** x64 | [FPVI-v3.0.0-linux-x64.tar.gz](https://github.com/d1ll3x3/FPVI/releases/download/v3.0.0/FPVI-v3.0.0-linux-x64.tar.gz) | `./open-hangar.sh` |
+| **Both** | [FPVI-v3.0.0-universal-x64.zip](https://github.com/d1ll3x3/FPVI/releases/download/v3.0.0/FPVI-v3.0.0-universal-x64.zip) | `fpvi.exe` · `./open-hangar.sh` |
 
-[Release notes](https://github.com/d1ll3x3/FPVI/releases/tag/v2.0.0) · [SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v2.0.0/SHA256SUMS.txt)
+[Release notes](https://github.com/d1ll3x3/FPVI/releases/tag/v3.0.0) · [SHA-256](https://github.com/d1ll3x3/FPVI/releases/download/v3.0.0/SHA256SUMS.txt)
 
 > [!IMPORTANT]
-> You need **PengVIn** (unstable, mod ABI 1.4) on Linux, or **Vodka, Tequila or LARP** with game build **1.0.2.1** on Windows or Linux.
-> FPVI is made for **single player**. It holds **no game files**.
-> Coming from 1.x? Unpack 2.0 into a new folder. From this version on, the Hangar updates itself.
+> You need **PengVIn** (unstable, mod ABI 1.4 or later) on Linux, or **Vodka, Tequila or LARP** with game build **1.0.2.1** on Windows or Linux.
+> FPVI holds **no game files**.
+> Coming from 2.0? The Hangar offers the update on its Start page. Coming from 1.x? Unpack 3.0 into a new folder.
 
 ## First flight
 
 1. **Open the Hangar.** Unpack the file into its own folder and open `fpvi.exe` (Windows) or `./open-hangar.sh` (Linux).
-2. **Connect your controller or radio.** Radios go in USB Joystick (HID) mode. The Radio page calibrates them step by step.
-3. **Choose your game and press Fly.** If it is not found, use *Choose folder*. The Hangar puts the plugin in place for you.
-4. **Take off.** In story mode, on foot, press **F7** in PengVIn or **F4** in Vodka and LARP. Hold the throttle down for a moment to arm, and fly.
+2. **Connect your controller or radio.** Radios go in USB Joystick (HID) mode. *Settings › Radio* calibrates them step by step.
+3. **Press the red button.** It is always the next step: it finds your game, puts FPVI in place and opens it.
+4. **Take off.** In story mode, press **F7** in PengVIn or **F4** in Vodka, Tequila and LARP. Hold the throttle down for a moment to arm, and fly.
+
+First time with a drone? Choose **ANGLE** mode, and read the **[tutorial](docs/tutorial.md)**: it goes from the first take-off to building your own tracks.
 
 ## Controls
 
 | Action | Keyboard | Controller |
 | :--- | :--- | :--- |
-| Drone camera on and off | **F7** in PengVIn, **F4** in Vodka and LARP |  |
-| Change view: first person, chase, on the drone | **F6** in PengVIn, **F3** in Vodka and LARP |  |
+| Enter and leave the drone | **F7** in PengVIn, **F4** in Vodka, Tequila and LARP |  |
+| Change view: first person, chase, on the drone | **F6** in PengVIn, **F3** in Vodka, Tequila and LARP | **Y** or **△**, on Windows |
 | F8 menu | **F8** | **L3 + R3** |
-| Move in the menu | Arrows, Enter, Esc | D-pad, A, B, LB and RB |
-| Arm, turtle, respawn, flight mode | F8 menu | Any button or switch you assign in the Radio page |
+| Move in the menu | Arrows, Enter, Esc, or the mouse | D-pad, A, B, LB and RB |
+| Arm, flight mode | F8 menu | A button or switch you assign |
+| Turtle (put it on its feet), respawn |  | A button or switch you assign |
+
+Buttons are assigned in *Settings › Radio › Switches & buttons*. All the keys, those of the track editor too, are in the [tutorial](docs/tutorial.md#keys).
 
 ## Camera filters
 
-In the F8 menu (Setup) or in the Hangar. Each one has its own switch, and all are off until you turn them on.
+In the F8 menu (Fly) or in the Hangar. Each one has its own switch, and all are off until you turn them on.
 
 | Filter | What it does |
 | :--- | :--- |
@@ -118,6 +124,21 @@ In the F8 menu (Setup) or in the Hangar. Each one has its own switch, and all ar
 
 They work in first person. On Windows they need our own loader (`fpvi_host.asi`, which the Hangar installs) and HDR off.
 
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/fisheye.jpg" width="100%" alt="Lens and grain">
+<br><strong>Lens and grain</strong><br>
+The wide look of a small camera.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/analog.jpg" width="100%" alt="Analog video">
+<br><strong>Analog video</strong><br>
+It breaks up with distance and behind buildings.
+</td>
+</tr>
+</table>
+
 ## Hangar
 
 Everything is set up in one place, in English and Spanish. Changes to PIDs, rates and OSD reach the drone while you fly.
@@ -125,26 +146,26 @@ Everything is set up in one place, in English and Spanish. Changes to PIDs, rate
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-drone.png" width="100%" alt="Build your drone">
-<br><strong>Build your drone</strong><br>
-123 drones and 160 parts, with a live 3D view.
+<img src="docs/screenshots/hangar-drone.jpg" width="100%" alt="Your drone">
+<br><strong>Your drone</strong><br>
+123 drones and their parts, with a live 3D view.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-rates.png" width="100%" alt="Rates">
-<br><strong>Rates</strong><br>
-Betaflight, Actual, Quick, KISS and Race, with your sticks on the curve.
+<img src="docs/screenshots/hangar-tracks.jpg" width="100%" alt="Tracks">
+<br><strong>Tracks</strong><br>
+The same editor on your desktop, with your tracks and their records.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-osd.png" width="100%" alt="OSD">
-<br><strong>OSD</strong><br>
-Drag 32 elements into place, with three profiles.
+<img src="docs/screenshots/hangar-rates.jpg" width="100%" alt="Rates">
+<br><strong>Rates</strong><br>
+Betaflight, Actual, Quick, KISS and Race, with your sticks on the curve.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-radio.png" width="100%" alt="Radio">
-<br><strong>Radio</strong><br>
-Guided calibration, stick modes and switches.
+<img src="docs/screenshots/hangar-osd.jpg" width="100%" alt="OSD">
+<br><strong>OSD</strong><br>
+Drag 32 elements into place, with three profiles.
 </td>
 </tr>
 </table>
@@ -170,7 +191,7 @@ Guided calibration, stick modes and switches.
 <details>
 <summary><strong>The drone camera does not come out</strong></summary>
 
-- The pilot has to be running: start the game from the Hangar with **Fly**, or press *Start pilot only*.
+- The pilot has to be running: open the game from the Hangar and leave its window open.
 - Be on foot or seated in a vehicle, not in a cutscene or a loading screen.
 - In Vodka and LARP the key is the one shown on the Start page, F4 unless you change it.
 
@@ -203,7 +224,7 @@ With the game closed, turn on *Drone from outside* on the Start page and start t
 <details>
 <summary><strong>Install the plugin by hand</strong></summary>
 
-- **Vodka, Tequila and LARP**: copy `fpvi_vodka.asi`, `fpvi_host.asi`, `fpvi_vodka.ini` and the folder `models` from `plugins/vodka` into the `mods` folder next to the game's program. With **VISE** (1.10 or newer), copy all but `fpvi_host.asi` into its `plugins` folder.
+- **Vodka, Tequila and LARP**: copy `fpvi_vodka.asi`, `fpvi_host.asi`, `fpvi_vodka.ini` and the folders `models` and `parts` from `plugins/vodka` into the `mods` folder next to the game's program. With **VISE** (1.10 or newer), copy all but `fpvi_host.asi` into its `plugins` folder.
 - **PengVIn**: copy the folder `plugins/pengvin/fpvi-camera` into your mods folder. The 3D models go in only when the game is started from the Hangar.
 
 </details>

@@ -2,13 +2,13 @@
 
 **FPVI — First Person VI** is an independent community project built **for** the **PengVIn**, **Vodka**, and **larp** runtimes on Linux and Windows.
 
-All core FPVI components are clean-room implementations authored from first principles:
+The main parts of FPVI:
 
 - **400 Hz 6-DOF Physics Core** — rigid-body dynamics, blade-element + momentum rotor model, ground effect, vortex ring state (propwash), motor/ESC/battery simulation, and Dynamic Damping.
-- **Analytical Airfoil Curves** — parametric lift/drag curves with zero copied proprietary tables or curves.
+- **Airfoil Curves** — lift and drag of the propeller blades.
 - **SHM v4 Pose & OSD Ring** — lock-free seqlock shared memory (`fpvi.shm` v4, `8192` B) with a 32-slot pose ring and 5 ms PLL camera clock.
 - **48 kHz Synthesized Flight Audio** — real-time stereo motor harmonics, propwash, wind, ESC arm/disarm tones, and impact synthesis (`fpvi_sound`).
-- **MAX7456-Compatible Bitmap OSD Glyphs** — clean-room HD/PAL/NTSC glyph atlas rendered via single-call GPU mesh (`draw_mesh`) and Vulkan overlay layer (`VK_LAYER_FPVI_osd`).
+- **MAX7456-Compatible Bitmap OSD Glyphs** — HD/PAL/NTSC glyph atlas rendered via single-call GPU mesh (`draw_mesh`) and Vulkan overlay layer (`VK_LAYER_FPVI_osd`).
 - **Hangar Studio, Radio Wizard & RC Pilot** — browser configurator, 3D quad preview, 5-model rate curves, EdgeTX/OpenTX & HID calibration, and cross-platform pilot (`fpvi_pilot.py`).
 
 ## Target Runtimes, Third-Party Interfaces & Tools
