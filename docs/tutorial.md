@@ -74,7 +74,7 @@ Press <kbd>F1</kbd> in the editor to see its keys on screen.
 
 **3. Look at the red button.** The *Start* page tells you what is missing, and that button is always the next step. When it says **Ready to fly**, press it and the game opens.
 
-<p align="center"><img src="tutorial/start-en.jpg" width="90%" alt="FPVI Start page with the Play button"></p>
+<p align="center"><img src="tutorial/start-3d-en.jpg" width="90%" alt="FPVI Start page with the Play button"></p>
 
 **4. Enter story mode** and wait until you control your character, on foot or seated in a vehicle.
 
@@ -228,7 +228,7 @@ Want to repeat the same spot? Press **Start from here** in **F8 › Fly** and yo
 
 There are **123 drones**, from one that fits in your hand to a 13-inch lifter.
 
-<p align="center"><img src="tutorial/f8-garage-en.jpg" width="90%" alt="Garage with the list of drones and the 3D model"></p>
+<p align="center"><img src="tutorial/f8-garage-3d-en.jpg" width="90%" alt="Garage with the list of drones and the 3D model"></p>
 
 1. Open **F8 › Garage**.
 2. Search by name or filter by size.

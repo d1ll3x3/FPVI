@@ -40,7 +40,7 @@ Fly to a place you like and build there: 39 pieces, a free camera, arrows to mov
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/tutorial/f8-garage-en.jpg" width="100%" alt="A garage with 3D models">
+<img src="docs/tutorial/f8-garage-3d-en.jpg" width="100%" alt="A garage with 3D models">
 <br><strong>A garage with 3D models</strong><br>
 123 drones, from a whoop that fits in your hand to a 13 inch lifter. Change the battery, ESC, motors and props, and see them turn before you fly.
 </td>
@@ -151,7 +151,7 @@ Everything is set up in one place, in English and Spanish. Changes to PIDs, rate
 123 drones and their parts, with a live 3D view.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-tracks-3d.jpg" width="100%" alt="Tracks">
+<img src="docs/screenshots/hangar-tracks-near.jpg" width="100%" alt="Tracks">
 <br><strong>Tracks</strong><br>
 The same editor on your desktop, with your tracks and their records.
 </td>

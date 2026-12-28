@@ -74,7 +74,7 @@ Pulsa <kbd>F1</kbd> dentro del editor y verás esta misma lista en pantalla.
 
 **3. Mira el botón rojo.** La página *Inicio* te dice qué falta, y ese botón siempre es el siguiente paso. Cuando ponga **Listo para volar**, púlsalo y se abrirá el juego.
 
-<p align="center"><img src="tutorial/start-es.jpg" width="90%" alt="Página Inicio de FPVI con el botón Jugar"></p>
+<p align="center"><img src="tutorial/start-3d-es.jpg" width="90%" alt="Página Inicio de FPVI con el botón Jugar"></p>
 
 **4. Entra en el modo historia** y espera a tener el control de tu personaje, a pie o sentado en un vehículo.
 
@@ -228,7 +228,7 @@ En el modo 3D se arma con el gas **en el centro**, no abajo.
 
 Hay **123 drones**, desde uno que cabe en la mano hasta un carguero de 13 pulgadas.
 
-<p align="center"><img src="tutorial/f8-garage-es.jpg" width="90%" alt="Garaje con la lista de drones y el modelo en 3D"></p>
+<p align="center"><img src="tutorial/f8-garage-3d-es.jpg" width="90%" alt="Garaje con la lista de drones y el modelo en 3D"></p>
 
 1. Abre **F8 › Garaje**.
 2. Busca por nombre o filtra por tamaño.

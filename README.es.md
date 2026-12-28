@@ -40,7 +40,7 @@ Vuela a un sitio que te guste y construye allí: 39 piezas, cámara libre, flech
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/tutorial/f8-garage-es.jpg" width="100%" alt="Un garaje con modelos 3D">
+<img src="docs/tutorial/f8-garage-3d-es.jpg" width="100%" alt="Un garaje con modelos 3D">
 <br><strong>Un garaje con modelos 3D</strong><br>
 123 drones, desde un whoop que cabe en la mano hasta un carguero de 13 pulgadas. Cambia batería, ESC, motores y hélices, y míralos girar antes de volar.
 </td>
@@ -151,7 +151,7 @@ Todo se configura en un solo sitio, en español y en inglés. Los cambios de PID
 123 drones y sus piezas, con vista 3D en directo.
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/hangar-tracks-3d.jpg" width="100%" alt="Circuitos">
+<img src="docs/screenshots/hangar-tracks-near.jpg" width="100%" alt="Circuitos">
 <br><strong>Circuitos</strong><br>
 El mismo editor en tu escritorio, con tus circuitos y sus récords.
 </td>
