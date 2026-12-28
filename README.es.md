@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v3.0.0"><img alt="versión v3.0.0" src="https://img.shields.io/badge/versi%C3%B3n-v3.0.0-FF2D46?style=for-the-badge&amp;labelColor=16080C"></a>
+  <a href="https://youtu.be/UN5WeCOsci8"><img alt="tráiler" src="https://img.shields.io/badge/%E2%96%B6-tr%C3%A1iler-FF1F3D?style=for-the-badge&amp;labelColor=16080C"></a>
   <a href="docs/tutorial.es.md"><img alt="tutorial" src="https://img.shields.io/badge/%F0%9F%93%96-tutorial-D9142F?style=for-the-badge&amp;labelColor=16080C"></a>
   <a href="https://www.reddit.com/r/FPVI/"><img alt="Reddit r/FPVI" src="https://img.shields.io/badge/reddit-r%2FFPVI-FF6A66?style=for-the-badge&amp;labelColor=16080C"></a>
   <img alt="funciona en Windows, Linux" src="https://img.shields.io/badge/funciona%20en-Windows%20%C2%B7%20Linux-A30E2A?style=for-the-badge&amp;labelColor=16080C">
@@ -20,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/flight-v3.webp" width="100%" alt="FPVI 3.0: carreras con puertas de neón, seis drones de día y de noche, el garaje, el editor de circuitos y un power loop por un patio">
+  <a href="https://youtu.be/UN5WeCOsci8"><img src="docs/screenshots/flight-v3.webp" width="100%" alt="FPVI 3.0: carreras con puertas de neón, seis drones de día y de noche, el garaje, el editor de circuitos y un power loop por un patio"></a>
 </p>
 
 ## Novedades de la 3.0

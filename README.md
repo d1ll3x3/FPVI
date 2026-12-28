@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/d1ll3x3/FPVI/releases/tag/v3.0.0"><img alt="release v3.0.0" src="https://img.shields.io/badge/release-v3.0.0-FF2D46?style=for-the-badge&amp;labelColor=16080C"></a>
+  <a href="https://youtu.be/UN5WeCOsci8"><img alt="trailer" src="https://img.shields.io/badge/%E2%96%B6-trailer-FF1F3D?style=for-the-badge&amp;labelColor=16080C"></a>
   <a href="docs/tutorial.md"><img alt="tutorial" src="https://img.shields.io/badge/%F0%9F%93%96-tutorial-D9142F?style=for-the-badge&amp;labelColor=16080C"></a>
   <a href="https://www.reddit.com/r/FPVI/"><img alt="Reddit r/FPVI" src="https://img.shields.io/badge/reddit-r%2FFPVI-FF6A66?style=for-the-badge&amp;labelColor=16080C"></a>
   <img alt="runs on Windows, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux-A30E2A?style=for-the-badge&amp;labelColor=16080C">
@@ -20,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/flight-v3.webp" width="100%" alt="FPVI 3.0: races with neon gates, six drones by day and by night, the garage, the track editor and a power loop through a courtyard">
+  <a href="https://youtu.be/UN5WeCOsci8"><img src="docs/screenshots/flight-v3.webp" width="100%" alt="FPVI 3.0: races with neon gates, six drones by day and by night, the garage, the track editor and a power loop through a courtyard"></a>
 </p>
 
 ## New in 3.0
