@@ -445,14 +445,10 @@ void ride(int which, Context* ctx)
 {
     reinterpret_cast<Handler>(g_originals[which].load(std::memory_order_relaxed))(ctx);
     if (g_dead.load(std::memory_order_acquire)) return;
-    if (script_wanted() && !g_busy.exchange(true, std::memory_order_acquire)) {
-        show_script();
-        g_busy.store(false, std::memory_order_release);
-        if (g_dead.load(std::memory_order_acquire)) return;
-    }
     const std::uint64_t tsc = __rdtsc();
     bool new_game_frame = false;
     std::uint64_t game_ms = 0;
+    bool allow_tick = true;
     if (which == 0) {
         g_ride0_last_tsc.store(tsc, std::memory_order_relaxed);
         if (ctx && ctx->results && ctx->results_len >= 1) {
@@ -461,27 +457,34 @@ void ride(int which, Context* ctx)
         }
     } else {
         const std::uint64_t r0 = g_ride0_last_tsc.load(std::memory_order_relaxed);
-        if (r0 != 0 && (tsc - r0) < g_tsc_per_50ms) return;
+        if (r0 != 0 && (tsc - r0) < g_tsc_per_50ms) allow_tick = false;
     }
-    const std::uint64_t last_tsc = g_last_tick_tsc.load(std::memory_order_relaxed);
-    const std::uint64_t elapsed = (last_tsc == 0) ? g_tsc_per_10ms : (tsc - last_tsc);
-    const bool due = (new_game_frame && elapsed >= g_tsc_per_1ms) || (elapsed >= g_tsc_per_10ms);
-    if (!due) return;
-    if (!g_ready.load(std::memory_order_acquire)) return;
-    if (g_busy.exchange(true, std::memory_order_acquire)) return;
-    const std::uint64_t check_last = g_last_tick_tsc.load(std::memory_order_relaxed);
-    const std::uint64_t check_elapsed = (check_last == 0) ? g_tsc_per_10ms : (tsc - check_last);
-    const bool check_new = (which == 0 && ctx && ctx->results && ctx->results_len >= 1 &&
-                            game_ms != g_last_game_ms.load(std::memory_order_relaxed));
-    if ((check_new && check_elapsed >= g_tsc_per_1ms) || (check_elapsed >= g_tsc_per_10ms)) {
-        if (which == 0 && ctx && ctx->results && ctx->results_len >= 1) {
-            g_last_game_ms.store(game_ms, std::memory_order_relaxed);
+    if (allow_tick) {
+        const std::uint64_t last_tsc = g_last_tick_tsc.load(std::memory_order_relaxed);
+        const std::uint64_t elapsed = (last_tsc == 0) ? g_tsc_per_10ms : (tsc - last_tsc);
+        const bool due = (new_game_frame && elapsed >= g_tsc_per_1ms) || (elapsed >= g_tsc_per_10ms);
+        if (due && g_ready.load(std::memory_order_acquire) &&
+            !g_busy.exchange(true, std::memory_order_acquire)) {
+            const std::uint64_t check_last = g_last_tick_tsc.load(std::memory_order_relaxed);
+            const std::uint64_t check_elapsed = (check_last == 0) ? g_tsc_per_10ms : (tsc - check_last);
+            const bool check_new = (which == 0 && ctx && ctx->results && ctx->results_len >= 1 &&
+                                    game_ms != g_last_game_ms.load(std::memory_order_relaxed));
+            if ((check_new && check_elapsed >= g_tsc_per_1ms) || (check_elapsed >= g_tsc_per_10ms)) {
+                if (which == 0 && ctx && ctx->results && ctx->results_len >= 1) {
+                    g_last_game_ms.store(game_ms, std::memory_order_relaxed);
+                }
+                g_last_tick_tsc.store(tsc, std::memory_order_relaxed);
+                g_ticks.fetch_add(1, std::memory_order_relaxed);
+                run_ticks();
+            }
+            g_busy.store(false, std::memory_order_release);
+            if (g_dead.load(std::memory_order_acquire)) return;
         }
-        g_last_tick_tsc.store(tsc, std::memory_order_relaxed);
-        g_ticks.fetch_add(1, std::memory_order_relaxed);
-        run_ticks();
     }
-    g_busy.store(false, std::memory_order_release);
+    if (script_wanted() && !g_busy.exchange(true, std::memory_order_acquire)) {
+        show_script();
+        g_busy.store(false, std::memory_order_release);
+    }
 }
 
 void __stdcall ride_0(Context* c) { ride(0, c); }
@@ -999,13 +1002,37 @@ struct Overlay {
     }
 
     void rect_outline(float x, float y, float w, float h, float r, float g, float b, float a,
-                      float, float thickness)
+                      float rounding, float thickness)
     {
+        if (a <= 0 || w <= 0 || h <= 0) return;
         const float t = std::max(1.0f, thickness);
-        rect(x, y, w, t, r, g, b, a, 0);
-        rect(x, y + h - t, w, t, r, g, b, a, 0);
-        rect(x, y + t, t, h - 2 * t, r, g, b, a, 0);
-        rect(x + w - t, y + t, t, h - 2 * t, r, g, b, a, 0);
+        const float rad = std::clamp(rounding, 0.0f, 0.5f * std::min(w, h));
+        if (rad <= 0.5f) {
+            rect(x, y, w, t, r, g, b, a, 0);
+            rect(x, y + h - t, w, t, r, g, b, a, 0);
+            rect(x, y + t, t, h - 2 * t, r, g, b, a, 0);
+            rect(x + w - t, y + t, t, h - 2 * t, r, g, b, a, 0);
+            return;
+        }
+        // Anti-aliased rounded-rect / circle SDF ring (single-pass blend -> zero knots on translucent rings).
+        const float half_t = t * 0.5f;
+        const float mx = x + w * 0.5f, my = y + h * 0.5f;
+        const float bx = std::max(0.0f, w * 0.5f - rad);
+        const float by = std::max(0.0f, h * 0.5f - rad);
+        const float pad = half_t + 1.5f;
+        const int x0 = std::max(0, static_cast<int>(std::floor(x - pad)));
+        const int y0 = std::max(0, static_cast<int>(std::floor(y - pad)));
+        const int x1 = std::min(width, static_cast<int>(std::ceil(x + w + pad)));
+        const int y1 = std::min(height, static_cast<int>(std::ceil(y + h + pad)));
+        for (int py = y0; py < y1; ++py) {
+            const float dy = std::max(0.0f, std::fabs((static_cast<float>(py) + 0.5f) - my) - by);
+            for (int px = x0; px < x1; ++px) {
+                const float dx = std::max(0.0f, std::fabs((static_cast<float>(px) + 0.5f) - mx) - bx);
+                const float d = std::fabs(std::hypot(dx, dy) - rad);
+                const float cov = std::clamp(half_t + 0.5f - d, 0.0f, 1.0f);
+                if (cov > 0.0f) blend(px, py, r, g, b, a * cov);
+            }
+        }
     }
 
     void line(float x1, float y1, float x2, float y2, float r, float g, float b, float a,
@@ -1013,20 +1040,34 @@ struct Overlay {
     {
         if (a <= 0) return;
         const float dx = x2 - x1, dy = y2 - y1;
-        const float len2 = dx * dx + dy * dy;
-        const float rad = std::max(0.5f, thickness / 2);
-        const int x0 = static_cast<int>(std::floor(std::min(x1, x2) - rad)),
-                  x3 = static_cast<int>(std::ceil(std::max(x1, x2) + rad));
-        const int y0 = static_cast<int>(std::floor(std::min(y1, y2) - rad)),
-                  y3 = static_cast<int>(std::ceil(std::max(y1, y2) + rad));
-        for (int py = std::max(y0, 0); py < std::min(y3, height); ++py) {
-            for (int px = std::max(x0, 0); px < std::min(x3, width); ++px) {
-                const float cx = px + 0.5f, cy = py + 0.5f;
-                float t = len2 > 0 ? ((cx - x1) * dx + (cy - y1) * dy) / len2 : 0.0f;
-                t = std::clamp(t, 0.0f, 1.0f);
-                const float d = std::hypot(cx - (x1 + dx * t), cy - (y1 + dy * t));
-                const float cov = std::clamp(rad + 0.5f - d, 0.0f, 1.0f);
-                if (cov > 0) blend(px, py, r, g, b, a * cov);
+        const float len = std::hypot(dx, dy);
+        if (len < 1e-4f) return;
+        const float ux = dx / len, uy = dy / len;
+        const float rad = std::max(0.5f, thickness * 0.5f);
+        const bool translucent = (a < 0.99f);
+        const float pad = rad + 1.5f;
+        const int x0 = std::max(0, static_cast<int>(std::floor(std::min(x1, x2) - pad)));
+        const int x3 = std::min(width, static_cast<int>(std::ceil(std::max(x1, x2) + pad)));
+        const int y0 = std::max(0, static_cast<int>(std::floor(std::min(y1, y2) - pad)));
+        const int y3 = std::min(height, static_cast<int>(std::ceil(std::max(y1, y2) + pad)));
+        for (int py = y0; py < y3; ++py) {
+            const float cy = static_cast<float>(py) + 0.5f - y1;
+            for (int px = x0; px < x3; ++px) {
+                const float cx = static_cast<float>(px) + 0.5f - x1;
+                const float along = cx * ux + cy * uy;
+                float cov = 0.0f;
+                if (translucent) {
+                    // Butt-capped AA segment prevents bright double-alpha knots where translucent segments meet.
+                    const float perp = std::fabs(-cx * uy + cy * ux);
+                    const float cov_p = std::clamp(rad + 0.5f - perp, 0.0f, 1.0f);
+                    const float cov_a = std::clamp(std::min(along, len - along) + 0.5f, 0.0f, 1.0f);
+                    cov = cov_p * cov_a;
+                } else {
+                    const float cl = std::clamp(along, 0.0f, len);
+                    const float d = std::hypot(cx - ux * cl, cy - uy * cl);
+                    cov = std::clamp(rad + 0.5f - d, 0.0f, 1.0f);
+                }
+                if (cov > 0.0f) blend(px, py, r, g, b, a * cov);
             }
         }
     }
